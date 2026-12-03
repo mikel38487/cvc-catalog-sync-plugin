@@ -78,15 +78,15 @@ function off, because it configures the lookup all three share.
 | Coefficients | `GET /cvc/coefficients` and the badges in the model picker |
 | Balance | `GET /cvc/balance`, the `cvc_balance` tool, the sidebar button and the panel |
 
-The settings page and `GET /cvc/state` are not gated: they exist with all three
-functions off, because the page is the switch. The check and apply buttons stay on
-the page when catalog sync is off, but the run route behind them answers `404` and
-the page reports the failed run.
+With the [HTTP routes](#http-contract) available, the settings page and
+`GET /cvc/state` work even when all three functions are off, because the page
+is where you turn them back on. The check and apply buttons stay on the page
+when catalog sync is off, but the run route behind them answers `404`.
 
-A change is applied through `PUT /cvc/config` and takes effect immediately:
-the plugin declares every configuration field as volatile, so DSH reloads the
-row without a restart. Turning a function off unmounts it, turning it on
-mounts it again, in the same page session.
+`PUT /cvc/config` writes through the DSH editor and returns the configuration
+actually running after DSH applies it. Fields are volatile, so DSH can update
+the row without restarting the plugin. Turning a function off unmounts it;
+turning it on mounts it again.
 
 The three switches are named **Catalog sync**, **Model coefficients** and
 **Balance**, and the settings page spells out what a switched-off feature
@@ -97,7 +97,7 @@ Buttons:
 
 | Button | Effect |
 |---|---|
-| **Save** | Validates the form and writes the row config into the profile patch through `configEditor.edit()`. A value equal to the schema defaults removes the override, so the patch keeps only real changes. |
+| **Save** | Validates the form and writes the row config through `configEditor.edit()`. A configuration equal to the defaults removes the override, so the inherited configuration takes effect. |
 | **Check catalog** | Fetches the catalog and the level map, shows the diff, writes nothing. |
 | **Apply catalog** | Same fetch, then writes the models and the subagent allowlist. Asks for confirmation first. |
 | **Reset** | Puts the defaults into the form; press Save to remove the override. |
@@ -156,9 +156,11 @@ A configuration written for version 1.x still loads: the flat keys (`entryId`,
 `provider`, `baseURL`, `apiKeyEnv`, `installerUrls`, `autoSync`,
 `intervalHours`, `startupDelayMs`, `minModelRatio`, `keepModels`,
 `syncAllowlist`, `allowlistEntryId`, `levelsCacheMinutes`, `timeoutMs`) are
-accepted as deprecated fields and folded into the groups. `GET /cvc/state`
-reports `configShape: legacy` in that case, and the settings page suggests
-saving once to move to the new shape.
+accepted as deprecated fields. Precedence is per field: an explicit grouped
+value wins, then the corresponding flat 1.x value, then the default. For
+example, flat `autoSync: false` stays off unless `catalog.autoSync` is set.
+`GET /cvc/state` reports `configShape: legacy` when the effective configuration
+uses only flat 1.x keys; the settings page suggests converting to grouped keys.
 
 ## The catalog
 
@@ -198,11 +200,13 @@ empty catalog cannot wipe a working list.
 | `plan` | Fetch, build, return the diff, write nothing |
 | `apply` | Fetch and write (refused by the size guard or by a stale catalog unless `force: true`) |
 
-Check and apply run the same steps. A run reports the catalog size, the current and
-next model count, the level source, added / removed / changed models, allowlist
-changes and warnings. When the API answers `409`, the reason is a refusal by the
-guard or by a stale catalog, not a server failure: the page shows the reason and
-suggests `force` where the tool offers it.
+Both actions require the enabled CVC route named by `catalog.provider` in the
+addressable row selected by `providers.entryId`. They never substitute another
+row or route. Apply rechecks that target under the editor lock before changing
+models or the allowlist. If the target changes, run the check again; `force`
+does not bypass this check. A run also reports the model diff, the level source,
+allowlist changes and warnings. The HTTP API reports conflicts such as a missing
+route, a changed target or a refusal by the catalog guard with `409`.
 
 ## The coefficients
 
@@ -219,11 +223,11 @@ without a multiplier in the catalog gets no badge: the plugin does not guess a
 price. The badge is not a control, and the `conversation.input.model.label` slot
 is left to whoever owns it, so selection stays with the built-in picker.
 
-The browser asks `GET /cvc/coefficients` every `refreshMinutes`. The answer is
-served from the shared catalog cache, so a badge refresh does not cost an extra
-catalog request when the cache is still fresh. **Show fast mode** controls whether
-the tooltip adds the fast-mode multiplier; with it off the badge shows only the
-regular multiplier.
+The browser asks `GET /cvc/coefficients` every `refreshMinutes`. It shares a fresh
+catalog cache entry with sync only for the same route. If the configured route is
+unavailable, only the coefficient reader may fall back to another matching CVC
+route. **Show fast mode** controls whether the tooltip adds the fast-mode
+multiplier; with it off the badge shows only the regular multiplier.
 
 ## The balance
 
@@ -252,15 +256,17 @@ from answering. The API key itself never leaves the host: the answer carries
 
 ### The cvc_balance tool
 
-`status` returns the last snapshot in this process without spending a request: for
-each route a `keySet` flag and the remaining units. It is meant for the agent, so
-the human side is the panel, and the tool exists only while the balance function
-is on.
+`status` returns the last snapshot in this process without making a request.
+Before any reading, `fetchedAt` is `null`. In a route's row, `balanceUnits` is
+`null` if no balance was read, and `spentSinceLast` is `null` if no decrease
+was measured. Neither means zero. The tool is available only with balance on.
 
 ## HTTP contract
 
-All routes live under one prefix, `/cvc`, and are served by the DSH web server
-on the same origin as the UI.
+All `/cvc` routes, including `/cvc/health`, use DSH's connection authorization.
+The signed-in web UI uses its existing same-origin DSH session cookie, not the
+CVC key. Without the web server or a compatible authorization service, the HTTP
+prefix is not registered; the enabled agent tools are still available.
 
 | Method | Path | Body | Answer |
 |---|---|---|---|
@@ -271,9 +277,11 @@ on the same origin as the UI.
 | GET | `/cvc/balance` | — | `{providers, fetchedAt}`; `404` when the function is off |
 | GET | `/cvc/health` | — | `{ok, version}` |
 
-Cross-site requests (`Sec-Fetch-Site: cross-site`) get `403`, a write request
-(`PUT` or `POST`) without `application/json` gets `415`, a body over 64 KB gets
-`413`, an unknown path gets `404`, and a wrong method on a known path gets `405`.
+DSH returns `401` without valid authentication and `403` when access is
+forbidden, including cross-site requests. If the authorization check fails
+internally, the plugin returns `503`. Once authorized, a write request without
+`application/json` gets `415`, a body over 64 KB gets `413`, an unknown path
+gets `404`, and a wrong method on a known path gets `405`.
 
 ## Compatibility
 

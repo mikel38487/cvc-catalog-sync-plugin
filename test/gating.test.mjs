@@ -15,6 +15,7 @@ import test from 'node:test'
 import { apply, Config, SELF_ROW_ID, VERSION } from '../index.js'
 import { createCatalogCache } from '../lib/cache.js'
 import { createStateStore } from '../lib/state.js'
+import { reconcileConfig } from './helpers/volatile.mjs'
 
 /** Символ записи volatile-ссылки: так Loader обновляет значение на месте. */
 const VOLATILE_WRITE = Symbol.for('cosmokit.volatile.write')
@@ -196,7 +197,15 @@ function boot(options = {}) {
     harness.provide('credentials', { resolve: async () => ({ value: 'test-key' }) })
   }
   if (options.webServer !== false) harness.provide('webServer', webServer)
+  if (options.connection !== false) harness.provide('connection', options.connection ?? { requestRejection: () => undefined })
   if (options.settings === true) harness.provide('settings', harness.services.settings)
+  const edit = editor.edit.bind(editor)
+  editor.edit = (entry, change) => edit(entry, (current, inherited) => {
+    const next = change(current, inherited)
+    entry.options.config = next
+    if (entry.options.id === SELF_ROW_ID) reconcileConfig(config, next, harness.emit)
+    return next
+  })
   apply(harness.ctx, config)
   return { harness, webServer, tools, editor, config }
 }
@@ -208,8 +217,9 @@ test('все функции включены: маршруты всех трёх
   assert.deepEqual((await webServer.call({ path: '/coefficients' })).json.models, [])
   assert.deepEqual((await webServer.call({ path: '/balance' })).json.providers, [])
   const run = await webServer.call({ method: 'POST', path: '/run', headers: { 'content-type': 'application/json' }, body: { action: 'plan' } })
-  assert.equal(run.status, 200)
+  assert.equal(run.status, 409, 'маршрут смонтирован, но в стенде нет строки провайдера')
   assert.equal(run.json.action, 'plan')
+  assert.match(run.json.error, /profile entry .* is not available/)
 })
 
 test('GET /state отдаёт конфиг, форму, путь патча и id строки', async () => {
@@ -234,8 +244,9 @@ test('выключенная функция отвечает 404, остальн
   assert.equal((await webServer.call({ path: '/balance' })).status, 404)
   assert.equal((await webServer.call({ path: '/coefficients' })).status, 200)
   const run = await webServer.call({ method: 'POST', path: '/run', headers: { 'content-type': 'application/json' }, body: {} })
-  assert.equal(run.status, 200)
+  assert.equal(run.status, 409, 'маршрут смонтирован, но в стенде нет строки провайдера')
   assert.equal(run.json.action, 'plan')
+  assert.match(run.json.error, /profile entry .* is not available/)
 })
 
 test('все три функции выключены: страница настроек живёт, остальное 404', async () => {
@@ -290,7 +301,7 @@ test('volatile-update выключает и включает каталог', as
   writeVolatile(config.features.catalogSync, true)
   harness.emit('loader/volatile-update', [['features', 'catalogSync']])
   const on = await webServer.call({ method: 'POST', path: '/run', headers: { 'content-type': 'application/json' }, body: {} })
-  assert.equal(on.status, 200)
+  assert.equal(on.status, 409, 'включённый маршрут сообщает об отсутствующей строке провайдера')
   assert.equal(on.json.action, 'plan')
 })
 
@@ -313,7 +324,7 @@ test('volatile-update с изменением обычных настроек п
   assert.deepEqual([...tools.names].sort(), ['cvc_balance', 'cvc_catalog'], 'дублей инструментов нет')
   const state = await webServer.call({ path: '/state' })
   assert.equal(state.json.config.catalog.intervalHours, 6)
-  assert.equal((await webServer.call({ method: 'POST', path: '/run', headers: { 'content-type': 'application/json' }, body: {} })).status, 200)
+  assert.equal((await webServer.call({ method: 'POST', path: '/run', headers: { 'content-type': 'application/json' }, body: {} })).status, 409)
   // Выключение баланса снимает только его инструмент, каталог не трогается.
   writeVolatile(config.features.balance, false)
   harness.emit('loader/volatile-update', [['features', 'balance']])
@@ -346,16 +357,14 @@ test('PUT /cvc/config пишет через configEditor и применяет �
   assert.equal((await webServer.call({ path: '/balance' })).status, 404)
 })
 
-test('PUT /cvc/config со сбросом к умолчаниям возвращает слой ниже', async () => {
-  // Сброс означает «удалить переопределение»: configEditor получает inherited,
-  // а не копию умолчаний, и сам решает, что записать в патч.
-  const inherited = { features: { catalogSync: true, coefficients: true, balance: true } }
-  const row = { options: { id: SELF_ROW_ID, config: inherited } }
-  const editor = makeEditor({
-    entries: [row],
-    layers: [{ entry: row, inherited, override: { features: { balance: false } } }],
-  })
-  const { webServer } = boot({ editor })
+test('сброс /cvc/config сохраняет унаследованный legacy запрет автозаписи', async () => {
+  // Сброс означает «удалить переопределение»: получаем inherited,
+  // не запрошенные значения по умолчанию.
+  const inherited = { autoSync: false, intervalHours: 42 }
+  const override = { features: { balance: false }, catalog: { autoSync: false } }
+  const row = { options: { id: SELF_ROW_ID, config: override } }
+  const editor = makeEditor({ entries: [row], layers: [{ entry: row, inherited, override }] })
+  const { webServer, harness } = boot({ editor, raw: override })
   const answer = await webServer.call({
     method: 'PUT',
     path: '/config',
@@ -364,6 +373,12 @@ test('PUT /cvc/config со сбросом к умолчаниям возвращ
   })
   assert.equal(answer.status, 200, JSON.stringify(answer.json))
   assert.deepEqual(editor.writes[0], inherited)
+  assert.equal(answer.json.config.catalog.autoSync, false)
+  assert.equal(answer.json.config.catalog.intervalHours, 42)
+  const state = (await webServer.call({ path: '/state' })).json
+  assert.equal(state.configShape, 'legacy')
+  assert.deepEqual(state.config, answer.json.config)
+  harness.dispose()
 })
 
 test('PUT /cvc/config без configEditor — 409, а не тихая запись', async () => {
@@ -414,6 +429,22 @@ test('фенс cross-site и 415 работают для функций', async 
 test('без веб-сервера плагин активируется и не регистрирует маршрутов', () => {
   const { webServer } = boot({ webServer: false })
   assert.equal(webServer.routes.length, 0)
+})
+
+test('без совместимого connection /cvc не монтируется, инструменты доступны', async () => {
+  for (const connection of [false, {}]) {
+    const { harness, webServer, tools } = boot({ connection })
+    try {
+      assert.equal(webServer.routes.length, 0)
+      assert.deepEqual([...tools.names].sort(), ['cvc_balance', 'cvc_catalog'])
+      if (connection === false) {
+        harness.provide('connection', { requestRejection: () => undefined })
+        assert.equal((await webServer.call({ path: '/health' })).status, 200)
+      }
+    } finally {
+      harness.dispose()
+    }
+  }
 })
 
 test('без tools плагин активируется и предупреждает', () => {

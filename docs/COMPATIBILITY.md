@@ -70,6 +70,7 @@ names the surface, what the plugin does with it, and the symptom when it changes
 | Service | Used by | What it provides | If it changes |
 | --- | --- | --- | --- |
 | `ctx.webServer.register` | `lib/http.js` | route registration under `/cvc` | no HTTP routes: the settings page cannot load or save, badges and balance stay empty |
+| `ctx.connection.requestRejection` | `index.js`, `lib/http.js` | DSH authorization before dispatching any `/cvc` route | the prefix is not registered without a compatible service; enabled tools remain available |
 | `ctx.configEditor` (`entries`, `configuration`, `edit`, `documentPath`) | `lib/state.js`, `lib/catalog-sync.js` | reading the patch layers and writing the plugin row, `llm-pi-ai.models`, `allowedModels` | saves and catalog applies fail; nothing is written |
 | `ctx.credentials.resolve` | `lib/providers.js` | resolving a key by name | catalog, balance and installer runs fail with a "credential is not configured" error; no key is ever read another way |
 | `ctx.settings.configure({ auto: false })` | `index.js` | keeping the plugin row out of the automatic settings form | the row may be rendered twice |
@@ -199,6 +200,7 @@ DSH, и поэтому экспорт `inject` нельзя убирать.
 | Сервис | Кем используется | Что даёт | Если изменится |
 | --- | --- | --- | --- |
 | `ctx.webServer.register` | `lib/http.js` | регистрацию маршрутов под `/cvc` | нет HTTP-маршрутов: страница настроек не загрузится и не сохранит, бейджи и баланс останутся пустыми |
+| `ctx.connection.requestRejection` | `index.js`, `lib/http.js` | штатную проверку доступа DSH до вызова любого обработчика `/cvc` | без совместимого сервиса префикс не регистрируется; включённые инструменты остаются доступны |
 | `ctx.configEditor` (`entries`, `configuration`, `edit`, `documentPath`) | `lib/state.js`, `lib/catalog-sync.js` | чтение слоёв патча и запись строки плагина, `llm-pi-ai.models`, `allowedModels` | сохранение и применение каталога падают; ничего не записывается |
 | `ctx.credentials.resolve` | `lib/providers.js` | разрешение ключа по имени | прогоны каталога, баланса и установщика падают с ошибкой «credential is not configured»; другим способом ключ не читается никогда |
 | `ctx.settings.configure({ auto: false })` | `index.js` | не показывать строку плагина в автоматической форме настроек | строка может отрисоваться дважды |

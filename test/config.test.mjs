@@ -27,6 +27,13 @@ import {
   validateConfigInput,
 } from '../lib/config.js'
 
+/** Валидировать вход тем же интерфейсом, через который Cordis получает конфиг. */
+function parseConfig(raw) {
+  const result = Config['~standard'].validate(raw)
+  assert.equal(result.issues, undefined)
+  return result.value
+}
+
 /** Путь свободного поля схемы и проверка, что оно volatile. */
 function isVolatileAt(schema, path) {
   let node = schema
@@ -63,21 +70,22 @@ test('каждый устаревший ключ 1.x тоже volatile и ест
   }
 })
 
-test('Config({}) отдаёт ссылки со значениями из DEFAULTS', () => {
-  const parsed = Config({})
-  for (const group of CONFIG_GROUPS) {
-    const expected = DEFAULTS[group]
-    for (const [key, value] of Object.entries(expected)) {
-      const reference = parsed[group][key]
-      assert.equal(isVolatileReference(reference), true, `${group}.${key} — ссылка`)
-      assert.deepEqual(reference.get(), value, `${group}.${key} совпадает с DEFAULTS`)
+test('отсутствующие поля сохраняют volatile-ссылки, но не маскируют плоские ключи', () => {
+  const parsed = parseConfig({})
+  for (const [group, key] of LEAF_PATHS) {
+    assert.equal(isVolatileReference(parsed[group][key]), true, `${group}.${key} — ссылка`)
+    if (LEGACY_KEYS.includes(key)) {
+      assert.equal(parsed[group][key].get(), undefined, `${group}.${key} не задан`)
     }
+  }
+  for (const key of LEGACY_KEYS) {
+    assert.equal(isVolatileReference(parsed[key]), true, `${key} — ссылка`)
+    assert.equal(parsed[key].get(), undefined, `${key} не задан`)
   }
 })
 
-test('дефолты нормализации совпадают со схемой', () => {
-  const fromSchema = normalizeConfig(unwrapReferences(Config({})))
-  assert.deepEqual(fromSchema, DEFAULTS)
+test('пустой конфиг после валидации и нормализации даёт DEFAULTS', () => {
+  assert.deepEqual(readPluginConfig(parseConfig({})), DEFAULTS)
 })
 
 test('DEFAULTS заморожены и не меняются рантаймом', () => {
@@ -106,7 +114,8 @@ test('плоский конфиг 1.x нормализуется в группы
     levelsCacheMinutes: 60,
     timeoutMs: 5000,
   }
-  const config = normalizeConfig(legacy)
+  const config = readPluginConfig(parseConfig(legacy))
+  assert.deepEqual(config, normalizeConfig(legacy))
   assert.deepEqual(Object.keys(config), [...CONFIG_GROUPS])
   assert.equal(config.providers.entryId, 'llm-pi-ai-custom')
   assert.equal(config.providers.baseURL, 'https://ru.cheapvibecode.ru/v1/')
@@ -123,22 +132,76 @@ test('плоский конфиг 1.x нормализуется в группы
   assert.equal(config.catalog.allowlistEntryId, 'my-allowlist')
   assert.equal(config.catalog.levelsCacheMinutes, 60)
   for (const key of LEGACY_KEYS) assert.equal(Object.hasOwn(config, key), false, `${key} не протекает наверх`)
+  assert.deepEqual(readPluginConfig(parseConfig(config)), config)
 })
 
-test('конфиг 2.x важнее устаревшего плоского ключа', () => {
-  const config = normalizeConfig({
-    providers: { entryId: 'llm-pi-ai', timeoutMs: 9000 },
+test('в смешанном конфиге явно заданные поля 2.x важнее плоских, а отсутствующие берутся из 1.x', () => {
+  const raw = {
+    providers: { entryId: DEFAULTS.providers.entryId, timeoutMs: 9000 },
+    catalog: { provider: DEFAULTS.catalog.provider, autoSync: false, intervalHours: 0, keepModels: [] },
     entryId: 'stale-row',
     timeoutMs: 1,
-  })
-  assert.equal(config.providers.entryId, 'llm-pi-ai')
+    baseURL: 'https://example.test/v1',
+    provider: 'stale-route',
+    autoSync: true,
+    intervalHours: 12,
+    keepModels: ['old-model'],
+    installerUrls: ['https://example.test/installer'],
+    syncAllowlist: false,
+  }
+  const parsed = parseConfig(raw)
+  const config = readPluginConfig(parsed)
+  assert.deepEqual(config, normalizeConfig(raw))
+  assert.equal(config.providers.entryId, DEFAULTS.providers.entryId)
   assert.equal(config.providers.timeoutMs, 9000)
+  assert.equal(config.providers.baseURL, 'https://example.test/v1')
+  assert.equal(config.catalog.provider, DEFAULTS.catalog.provider)
+  assert.equal(config.catalog.autoSync, false)
+  assert.equal(config.catalog.intervalHours, 0)
+  assert.deepEqual(config.catalog.keepModels, [])
+  assert.deepEqual(config.catalog.installerUrls, ['https://example.test/installer'])
+  assert.equal(config.catalog.syncAllowlist, false)
+  // При упрощении явно заданные значения, даже равные DEFAULTS, должны
+  // сохраниться: иначе при перечитывании победят старые плоские значения.
+  assert.deepEqual(readPluginConfig(parseConfig(Config.simplify(parsed))), config)
 })
 
-test('устаревший плоский ключ подхватывается, когда группы нет', () => {
-  const config = normalizeConfig({ features: { balance: false }, intervalHours: 12 })
+test('при наличии только группы features плоские false, 0 и [] не теряются', () => {
+  const raw = {
+    features: { balance: false },
+    autoSync: false,
+    intervalHours: 0,
+    startupDelayMs: 0,
+    keepModels: [],
+    levelsCacheMinutes: 0,
+  }
+  const config = readPluginConfig(parseConfig(raw))
+  assert.deepEqual(config, normalizeConfig(raw))
   assert.equal(config.features.balance, false)
-  assert.equal(config.catalog.intervalHours, 12)
+  assert.equal(config.catalog.autoSync, false)
+  assert.equal(config.catalog.intervalHours, 0)
+  assert.equal(config.catalog.startupDelayMs, 0)
+  assert.deepEqual(config.catalog.keepModels, [])
+  assert.equal(config.catalog.levelsCacheMinutes, 0)
+})
+
+test('volatile-ссылки читают переходы от плоских ключей к вложенным и обратно', () => {
+  const legacy = { autoSync: false, intervalHours: 12, keepModels: ['old-model'] }
+  const mixed = { ...legacy, catalog: { autoSync: true, intervalHours: 0, keepModels: [] } }
+  const active = parseConfig(legacy)
+  const before = readPluginConfig(active)
+  const write = Symbol.for('cosmokit.volatile.write')
+
+  // Loader подменяет значения, но apply продолжает читать исходные ссылки.
+  for (const raw of [mixed, legacy, {}, mixed]) {
+    const candidate = parseConfig(raw)
+    for (const key of ['autoSync', 'intervalHours', 'keepModels']) {
+      active[key][write](candidate[key].get())
+      active.catalog[key][write](candidate.catalog[key].get())
+    }
+    assert.deepEqual(readPluginConfig(active), normalizeConfig(raw))
+  }
+  assert.deepEqual(before, normalizeConfig(legacy))
 })
 
 test('битые значения не бросают, а заменяются умолчаниями', () => {

@@ -14,6 +14,7 @@ import test from 'node:test'
 
 import { apply, SELF_ROW_ID, VERSION } from '../index.js'
 import { Config } from '../lib/config.js'
+import { reconcileConfig } from './helpers/volatile.mjs'
 
 const INSTALLER = 'const reasoningLevels = {"m-a":["low","high"],"m-b":["none","high"]};'
 const SECRET = 'secret-test-key'
@@ -29,7 +30,7 @@ const model = (id, extra = {}) => ({
 
 /**
  * Подменить глобальный fetch: каталог и установщик уровней.
- * @param {{ catalog?: any[], installer?: string, fail?: Error | null }} [options]
+ * @param {{ catalog?: any[], installer?: string, fail?: Error | null, readCatalog?: (url: string, init: object) => any, readLevels?: () => Promise<string> }} [options]
  */
 function installFetch(options = {}) {
   const calls = []
@@ -40,9 +41,10 @@ function installFetch(options = {}) {
     if (state.fail !== null) throw state.fail
     const href = String(url)
     if (href.endsWith('/models')) {
-      return { ok: true, status: 200, json: async () => ({ data: state.catalog }), text: async () => '' }
+      const rows = options.readCatalog === undefined ? state.catalog : await options.readCatalog(href, init)
+      return { ok: true, status: 200, json: async () => ({ data: rows }), text: async () => '' }
     }
-    return { ok: true, status: 200, json: async () => ({}), text: async () => state.installer }
+    return { ok: true, status: 200, json: async () => ({}), text: options.readLevels ?? (async () => state.installer) }
   }
   return { calls, state, restore: () => { globalThis.fetch = original } }
 }
@@ -179,7 +181,7 @@ function makeEditor({ models = [], allowlist = [], pluginConfig = {} } = {}) {
 
 /**
  * Полный стенд: сервисы профиля, веб-сервер, инструменты, apply().
- * @param {{ editor?: ReturnType<typeof makeEditor>, raw?: Record<string, unknown>, logger?: object }} [options]
+ * @param {{ editor?: ReturnType<typeof makeEditor>, raw?: Record<string, unknown>, logger?: object, connection?: { requestRejection: (request: any) => 401 | 403 | undefined } }} [options]
  */
 function boot(options = {}) {
   const harness = makeCtx()
@@ -203,11 +205,18 @@ function boot(options = {}) {
   harness.provide('tools', tools)
   harness.provide('credentials', { resolve: async () => ({ value: SECRET, source: 'test' }) })
   harness.provide('webServer', webServer)
+  harness.provide('connection', options.connection ?? { requestRejection: () => undefined })
   harness.ctx.logger = options.logger ?? null
-  apply(harness.ctx, Config(options.raw ?? {
+  const active = Config(options.raw ?? {
     features: { catalogSync: true, coefficients: false, balance: false },
     catalog: { autoSync: false },
-  }))
+  })
+  const edit = bundle.editor.edit.bind(bundle.editor)
+  bundle.editor.edit = async (entry, change) => {
+    await edit(entry, change)
+    if (entry === bundle.row) reconcileConfig(active, entry.options.config, harness.emit)
+  }
+  apply(harness.ctx, active)
   return { harness, webServer, tools, ...bundle }
 }
 
@@ -313,6 +322,28 @@ test('фенс cross-site отклоняется на всех маршрута�
   const { webServer } = boot()
   assert.equal((await webServer.call({ path: '/state', headers: { 'sec-fetch-site': 'cross-site' } })).status, 403)
   assert.equal((await webServer.call({ method: 'POST', path: '/run', headers: { ...json, 'sec-fetch-site': 'cross-site' }, body: {} })).status, 403)
+})
+
+test('решение connection защищает чтение и запись, а авторизованный запрос проходит', async () => {
+  const connection = {
+    rejection: 401,
+    requestRejection() { return this.rejection },
+  }
+  const { webServer, writes, harness } = boot({ connection })
+  try {
+    const read = await webServer.call({ path: '/state' })
+    assert.equal(read.status, 401)
+    assert.deepEqual(read.json, { error: 'unauthorized' })
+    connection.rejection = 403
+    const write = await webServer.call({ method: 'PUT', path: '/config', headers: json, body: {} })
+    assert.equal(write.status, 403)
+    assert.deepEqual(write.json, { error: 'forbidden' })
+    assert.equal(writes.length, 0)
+    connection.rejection = undefined
+    assert.equal((await webServer.call({ path: '/state' })).status, 200)
+  } finally {
+    harness.dispose()
+  }
 })
 
 test('неизвестный маршрут отвечает 404', async () => {
@@ -547,6 +578,176 @@ test('инструмент на живом стенде: status и plan попа
     assert.deepEqual([...state.json.lastRun.added].sort(), ['m-a', 'm-b'])
     assert.equal(state.json.status.running, false)
   } finally {
+    net.restore()
+  }
+})
+
+function deferred() {
+  let resolve
+  const promise = new Promise((finish) => { resolve = finish })
+  return { promise, resolve }
+}
+
+const runCatalog = (web, action, force = false) => web.call({
+  method: 'POST', path: '/run', headers: json, body: { action, force },
+})
+
+const readingUrls = (net) => net.calls.filter(({ url }) => url.endsWith('/models')).map(({ url }) => url)
+
+function routeConfig(provider, syncAllowlist = false) {
+  return { features: { coefficients: true, balance: false }, catalog: { provider, autoSync: false, syncAllowlist } }
+}
+
+test('каталог требует точный CVC-маршрут даже при прогретом кэше коэффициентов и force', async () => {
+  const net = installFetch()
+  const bundle = makeEditor({ models: [model('cvc-kept')] })
+  const profiles = bundle.llm.options.config.providers
+  profiles.other = { baseURL: 'https://provider.example/v1', models: [model('other-kept')] }
+  const { harness, webServer, writes } = boot({ editor: bundle, raw: routeConfig('other', true) })
+  try {
+    const coefficients = await webServer.call({ path: '/coefficients' })
+    assert.equal(coefficients.status, 200)
+    assert.deepEqual(readingUrls(net), ['https://ru.cheapvibecode.ru/v1/models'])
+    for (const action of ['plan', 'apply']) {
+      const result = await runCatalog(webServer, action, true)
+      assert.equal(result.status, 409)
+      assert.match(result.json.error, /not configured as a CVC route/)
+    }
+    assert.equal(readingUrls(net).length, 1)
+    assert.deepEqual(writes, [])
+    assert.deepEqual(profiles.other.models.map(({ id }) => id), ['other-kept'])
+  } finally {
+    harness.dispose()
+    net.restore()
+  }
+})
+
+test('смена маршрута не унаследует ожидание запроса, отменяет старую запись и сохраняет новый статус', { timeout: 2000 }, async () => {
+  const oldStarted = deferred()
+  const oldReply = deferred()
+  const oldURL = 'https://ru.cheapvibecode.ru/v1/models'
+  const newURL = 'https://second.cheapvibecode.ru/v1/models'
+  const net = installFetch({
+    readCatalog(url, init) {
+      if (url === oldURL) {
+        oldStarted.resolve(init.signal)
+        return oldReply.promise
+      }
+      assert.equal(url, newURL)
+      return [{ ...CATALOG[0], id: 'new-model' }]
+    },
+  })
+  const bundle = makeEditor({ models: [model('old-kept')] })
+  bundle.llm.options.config.providers.second = { baseURL: newURL.replace('/models', ''), models: [] }
+  const { harness, webServer, llm, writes } = boot({ editor: bundle, raw: routeConfig('cheapvibecode') })
+  try {
+    const old = runCatalog(webServer, 'apply', true)
+    const signal = await oldStarted.promise
+    const save = await webServer.call({ method: 'PUT', path: '/config', headers: json, body: { config: routeConfig('second') } })
+    assert.equal(save.status, 200)
+    assert.equal(signal.aborted, true)
+
+    // Заглушка намеренно игнорирует AbortSignal, новый прогон всё равно независим.
+    const fresh = await runCatalog(webServer, 'apply')
+    assert.equal(fresh.json.ok, true, fresh.json.error)
+    assert.equal(fresh.json.provider, 'second')
+    assert.deepEqual(fresh.json.added, ['new-model'])
+    oldReply.resolve([{ ...CATALOG[0], id: 'old-late' }])
+    const obsolete = await old
+    assert.equal(obsolete.status, 409)
+    assert.equal(obsolete.json.provider, 'cheapvibecode')
+    assert.equal(obsolete.json.applied, false)
+    assert.deepEqual(readingUrls(net), [oldURL, newURL])
+    assert.deepEqual(writes.map(({ id }) => id), [SELF_ROW_ID, 'llm-pi-ai'])
+    assert.deepEqual(llm.options.config.providers.cheapvibecode.models.map(({ id }) => id), ['old-kept'])
+    const state = (await webServer.call({ path: '/state' })).json
+    assert.equal(state.lastRun.provider, 'second')
+    assert.equal(state.status.running, false)
+  } finally {
+    oldReply.resolve([])
+    harness.dispose()
+    net.restore()
+  }
+})
+
+test('под блокировкой моделей повторно проверяется совпадение адреса и владельца строки', async () => {
+  const net = installFetch()
+  try {
+    for (const changeTarget of [
+      (entry) => { entry.options.config.providers.cheapvibecode.baseURL = 'https://other.cheapvibecode.ru/v1' },
+      (entry) => { entry.parent = {} },
+    ]) {
+      const bundle = makeEditor({ models: [model('kept')] })
+      const edit = bundle.editor.edit.bind(bundle.editor)
+      bundle.editor.edit = (entry, update) => edit(entry, (current, inherited) => {
+        if (entry === bundle.llm) changeTarget(entry)
+        return update(structuredClone(entry.options.config ?? current), inherited)
+      })
+      const { harness, webServer, writes } = boot({ editor: bundle, raw: routeConfig('cheapvibecode', true) })
+      try {
+        const result = await runCatalog(webServer, 'apply', true)
+        assert.equal(result.status, 409)
+        assert.match(result.json.error, /provider route changed/)
+        assert.deepEqual(writes, [])
+        assert.deepEqual(bundle.llm.options.config.providers.cheapvibecode.models.map(({ id }) => id), ['kept'])
+      } finally {
+        harness.dispose()
+      }
+    }
+  } finally {
+    net.restore()
+  }
+})
+
+test('allowlist не пишется после отключения цели; уже сохранённые модели отмечены как записанные', async () => {
+  const net = installFetch()
+  const bundle = makeEditor({ models: [model('kept')] })
+  const edit = bundle.editor.edit.bind(bundle.editor)
+  bundle.editor.edit = (entry, update) => edit(entry, (current, inherited) => {
+    if (entry === bundle.subagents) bundle.llm.disabled = true
+    return update(current, inherited)
+  })
+  const { harness, webServer, writes } = boot({ editor: bundle, raw: routeConfig('cheapvibecode', true) })
+  try {
+    const result = await runCatalog(webServer, 'apply')
+    assert.equal(result.status, 200)
+    assert.equal(result.json.applied, true)
+    assert.match(result.json.warnings.join(' '), /allowed models not synced:.*route changed/)
+    assert.deepEqual(writes.map(({ id }) => id), ['llm-pi-ai'])
+  } finally {
+    harness.dispose()
+    net.restore()
+  }
+})
+
+test('обычный и принудительный apply пишут один маршрут в порядке запуска', { timeout: 2000 }, async () => {
+  const levelsStarted = deferred()
+  const levelsReply = deferred()
+  let reads = 0
+  const net = installFetch({
+    readCatalog: () => [{ ...CATALOG[0], id: `snapshot-${++reads}` }],
+    async readLevels() {
+      if (reads === 1) {
+        levelsStarted.resolve()
+        return levelsReply.promise
+      }
+      return INSTALLER
+    },
+  })
+  const { harness, webServer, writes } = boot({ raw: routeConfig('cheapvibecode') })
+  try {
+    const first = runCatalog(webServer, 'apply')
+    await levelsStarted.promise
+    const second = runCatalog(webServer, 'apply', true)
+    await new Promise(setImmediate)
+    assert.equal(reads, 1)
+    levelsReply.resolve(INSTALLER)
+    assert.deepEqual((await first).json.added, ['snapshot-1'])
+    assert.deepEqual((await second).json.added, ['snapshot-2'])
+    assert.deepEqual(writes.map(({ value }) => value.providers.cheapvibecode.models[0].id), ['snapshot-1', 'snapshot-2'])
+  } finally {
+    levelsReply.resolve(INSTALLER)
+    harness.dispose()
     net.restore()
   }
 })

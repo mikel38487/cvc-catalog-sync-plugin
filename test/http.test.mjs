@@ -1,5 +1,5 @@
 /**
- * HTTP-слой: фенс cross-site, лимит тела, 415, 404 и таблица подмаршрутов.
+ * HTTP-слой: решение connection, фильтр cross-site и таблица подмаршрутов.
  *
  * Запуск: node --test test/http.test.mjs
  */
@@ -211,15 +211,97 @@ test('HttpError из обработчика даёт свой статус бе�
   assert.equal(messages.length, 0)
 })
 
-test('attach регистрирует ровно один prefix-маршрут /cvc', async () => {
+test('attach регистрирует ровно один prefix-маршрут /cvc при штатной авторизации', async () => {
   const routes = []
   const router = createRouter()
-  const dispose = router.attach({ register(route) { routes.push(route); return () => {} } })
+  const dispose = router.attach({ register(route) { routes.push(route); return () => {} } }, { requestRejection: () => undefined })
   assert.equal(routes.length, 1)
   assert.equal(routes[0].kind, 'prefix')
   assert.equal(routes[0].path, CVC_PREFIX)
   assert.equal(CVC_PREFIX, '/cvc')
   dispose()
+})
+
+test('attach без совместимого connection не регистрирует маршрут и снимает прежний', () => {
+  let registrations = 0
+  let active = false
+  const webServer = {
+    register() {
+      registrations += 1
+      active = true
+      return () => { active = false }
+    },
+  }
+  const router = createRouter()
+  router.attach(webServer)()
+  assert.equal(registrations, 0)
+  assert.equal(active, false)
+
+  router.attach(webServer, { requestRejection: () => undefined })
+  assert.equal(active, true)
+  router.attach(webServer, {})()
+  assert.equal(registrations, 1)
+  assert.equal(active, false)
+})
+
+test('prefix применяет решение connection до любого обработчика и сохраняет фильтр cross-site', async () => {
+  const router = createRouter()
+  const paths = { state: 'GET', health: 'GET', balance: 'GET', coefficients: 'GET', config: 'PUT', run: 'POST' }
+  let dispatched = 0
+  for (const path of Object.keys(paths)) {
+    router.register(path, (_req, res) => {
+      dispatched += 1
+      sendJson(res, 200, { ok: true })
+    })
+  }
+  const checked = []
+  const connection = {
+    rejection: 401,
+    requestRejection({ headers }) {
+      checked.push(headers)
+      return this.rejection
+    },
+  }
+  let handler
+  router.attach({ register(route) { handler = route.handler; return () => {} } }, connection)
+  const headers = { 'content-type': 'application/json' }
+  for (const [path, method] of Object.entries(paths)) {
+    const answer = await call({ handle: handler }, { method, url: `/cvc/${path}`, headers })
+    assert.equal(answer.status, 401, path)
+    assert.deepEqual(answer.json, { error: 'unauthorized' })
+  }
+  assert.equal(dispatched, 0)
+  assert.equal(checked.length, Object.keys(paths).length)
+  assert.ok(checked.every((requestHeaders) => requestHeaders === headers))
+
+  connection.rejection = 403
+  assert.equal((await call({ handle: handler })).status, 403)
+  assert.equal(dispatched, 0)
+  connection.rejection = undefined
+  const allowed = await call({ handle: handler })
+  assert.equal(allowed.status, 200)
+  assert.deepEqual(allowed.json, { ok: true })
+
+  const previousChecks = checked.length
+  const crossSite = await call({ handle: handler }, { headers: { 'sec-fetch-site': 'cross-site' } })
+  assert.equal(crossSite.status, 403)
+  assert.equal(checked.length, previousChecks)
+  assert.equal(dispatched, 1)
+})
+
+test('prefix прекращает обработку при ошибке или неизвестном решении connection', async () => {
+  const router = createRouter()
+  let dispatched = 0
+  router.register('health', () => { dispatched += 1 })
+  let handler
+  const webServer = { register(route) { handler = route.handler; return () => {} } }
+  for (const requestRejection of [() => { throw new Error('authorizer details') }, () => null]) {
+    router.attach(webServer, { requestRejection })
+    const answer = await call({ handle: handler })
+    assert.equal(answer.status, 503)
+    assert.deepEqual(answer.json, { error: 'authorization unavailable' })
+  }
+  assert.equal(dispatched, 0)
 })
 
 test('attach без webServer.register бросает', () => {
@@ -239,9 +321,10 @@ test('attach идемпотентен: повторный вызов замен�
     },
   }
   const router = createRouter()
-  const first = router.attach(webServer)
+  const connection = { requestRejection: () => undefined }
+  const first = router.attach(webServer, connection)
   assert.equal(live.length, 1)
-  const second = router.attach(webServer)
+  const second = router.attach(webServer, connection)
   assert.equal(live.length, 1, 'на сервере остаётся ровно один prefix-маршрут')
   assert.equal(live[0].path, CVC_PREFIX)
   second()

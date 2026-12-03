@@ -45,7 +45,7 @@ lib/catalog-sync.js          plan and apply: diff, shrink guard, patch write,
 lib/coefficients.js          indexCoefficients(catalog), GET /cvc/coefficients
 lib/balance.js               snapshot, spend delta, GET /cvc/balance,
                              the cvc_balance tool
-lib/http.js                  JSON helpers, 64 KB body limit, same-origin fence,
+lib/http.js                  JSON helpers, 64 KB body limit, DSH authorization,
                              prefix route registration
 lib/state.js                 GET /cvc/state, PUT /cvc/config, lastRun/status
 lib/CONTRACT.js              the frozen contract the three feature modules and
@@ -84,22 +84,18 @@ test/*.mjs                   node --test suites
      and the catalog parts of `GET /cvc/state`;
    - coefficients registers `GET /cvc/coefficients` and the shared cache client;
    - balance registers `GET /cvc/balance` and the `cvc_balance` tool.
-3. On a volatile update, normalises the new row and remounts the functions so
-   their timers and routes see the new values. A function that goes off releases
-   its routes, timer, tool and cache subscription in the same tick; its route
-   starts answering `404`. When `providers` or `catalog` changed, the shared
-   catalog cache is cleared, because the route or the key may be different.
+3. On a volatile update, normalises the new row and remounts the affected
+   functions. An unmounted catalog engine cancels its remaining work. Changes
+   to `features`, `providers` or `catalog` clear the shared catalog cache.
 
 The host half declares `inject = ['configEditor', 'tools', 'credentials']`, so
-Loader defers the plugin instead of crashing when one of those services is not
-up yet. The web server is injected separately and optionally: in a profile
-without it the plugin still runs, but only its tools work and the HTTP routes are
-not attached.
+Loader waits for those services. The HTTP prefix is registered only when the
+web server and a compatible `connection` authorization service are available.
+Without them, the host plugin still runs and its enabled tools remain registered.
 
-The settings page is not gated. It is registered on the browser side
-unconditionally, because it is the only place where the switches can be turned
-back on. `GET /cvc/state` and `PUT /cvc/config` therefore exist even when all
-three functions are off; `POST /cvc/run` exists only with catalog sync on.
+When HTTP is available, `GET /cvc/state` and `PUT /cvc/config` work even when
+all three functions are off, so they can be turned back on. `POST /cvc/run`
+exists only with catalog sync on.
 
 "What a disabled function does not do" is a testable contract, not a convention:
 `test/gating.test.mjs` asserts that a disabled function registers no route, no
@@ -117,7 +113,7 @@ The schema has five groups. Defaults:
 | `providers` | `match` | `['cheapvibecode.ru']` | host names that identify a CVC provider |
 | | `entryId` | `'llm-pi-ai'` | patch row that owns the provider routes |
 | | `apiKeyEnv` | `'CVC_DEEPSEEK_API_KEY'` | fallback credential name |
-| | `baseURL` | `'https://ru.cheapvibecode.ru/v1'` | base used when the row has no route of its own |
+| | `baseURL` | `'https://ru.cheapvibecode.ru/v1'` | retained for configuration compatibility; requests use the selected route's `baseURL` |
 | | `timeoutMs` | `20000` | per-request timeout |
 | `catalog` | `provider` | `'cheapvibecode'` | route key whose `models` are written |
 | | `autoSync` | `true` | startup run plus interval runs |
@@ -136,13 +132,11 @@ The schema has five groups. Defaults:
 
 Two behaviours sit in `lib/config.js` rather than in the consumers:
 
-- **Legacy normalisation.** The flat 1.x keys (`entryId`, `provider`, `baseURL`,
-  `apiKeyEnv`, `installerUrls`, `autoSync`, `intervalHours`, `startupDelayMs`,
-  `minModelRatio`, `keepModels`, `syncAllowlist`, `allowlistEntryId`,
-  `levelsCacheMinutes`, `timeoutMs`) stay in the schema as optional deprecated
-  fields. `normalizeConfig` folds them into the groups, so a profile written for
-  1.0.0 loads without edits. `GET /cvc/state` reports `configShape: 'legacy'`
-  when any of them was the source, and the settings page suggests saving once.
+- **Legacy normalisation.** For each field, `normalizeConfig` chooses the explicit
+  grouped value, then the flat 1.x value, then the default. Flat `autoSync: false`
+  and explicit `keepModels: []` are not replaced by implicit schema defaults.
+  `GET /cvc/state` marks the effective row `legacy` if it has flat keys but no
+  groups; mixed rows are marked `v2` and use the same precedence.
 - **Validation.** `validateConfigInput` checks the values the settings page
   sends and returns field names; `PUT /cvc/config` answers `400` with `fields`
   and does not write. The form validates the obvious cases before sending, but
@@ -153,18 +147,13 @@ Two behaviours sit in `lib/config.js` rather than in the consumers:
 `lib/providers.js` answers one question: which `cheapvibecode.ru` routes exist on
 the `llm-pi-ai` row, and how is each one's key named?
 
-Resolution reads the rows of the profile through `ctx.configEditor.entries()`
-and looks for the row named by `providers.entryId` (default `llm-pi-ai`) in three
-passes: by exact id, by the adapter package name
-(`@deepseek-ai/dsh-llm-pi-ai`), and by id with a group prefix (`include:llm-pi-ai`
-and the like). A candidate is accepted only when it actually carries a
-non-empty `providers` object, so a duplicate row with `config: {}` cannot end the
-search. From the accepted row it keeps the routes whose `baseURL` is `https` and
-whose parsed hostname equals a host from `providers.match` or ends with
-`.host` — `cheapvibecode.ru` covers `ru.cheapvibecode.ru`, while a lookalike such as
-`cheapvibecode.ru.example.com` or a plain-`http` URL never matches. A route added
-later in the DSH settings appears on the next read without a plugin restart,
-because the lookup runs against the live entries.
+`ctx.configEditor.entries()` supplies the live addressable rows. Catalog sync
+requires the exact `providers.entryId` (`llm-pi-ai` by default), or one
+unambiguous group-prefixed match when there is no exact id. It does not look up
+a substitute by package name. In that row, `catalog.provider` must identify an
+HTTPS route whose host is in `providers.match` or is a subdomain of one of those
+hosts. The same target supplies the catalog URL and credential reference and
+is used to write the models.
 
 `apiKeyFor(route, cfg)` returns the route's own `apiKeyEnv` when it has one and
 the global `providers.apiKeyEnv` otherwise. `resolveKey(ctx, ref)` resolves that
@@ -174,12 +163,10 @@ key is not configured for this provider" instead of sending an empty `Bearer`.
 Nothing else is accepted: the plugin does not read `.env` or the process
 environment itself, that is the credential service's job.
 
-The shared catalog cache targets `catalog.provider`. `pickRoute(routes, key)`
-prefers the route whose key matches and falls back to the first discovered CVC
-route when the key names nothing, so the cache still has a catalog to serve.
-Catalog sync itself addresses `catalog.provider` directly: a row whose
-`provider` names no CVC route fails the run with `no route "<key>" is
-configured`, rather than writing models into a route the user did not name.
+The read-only coefficient path may look up the adapter by package name or use
+another matching CVC route if no exact target is available. A fallback for
+coefficients never supplies data for a catalog write. Balance enumerates CVC
+routes rather than selecting a catalog write target.
 
 All three functions use this one module. Before 2.0.0 the catalog plugin, the
 coefficient plugin and the balance plugin each had their own discovery code, and
@@ -192,13 +179,12 @@ plugin process:
 
 - `get({ force })` returns the cached catalog, or fetches it when the entry is
   missing, older than `ttlMs`, or `force` is set;
-- concurrent callers share one in-flight request instead of starting two;
-- a failed fetch does not drop the last good payload: `get` keeps serving it with
-  `stale: true` and the error text, while the next caller retries. When there is
-  no snapshot yet, the error is thrown;
-- `refresh()` is `get({ force: true })`; `peek()` reads without fetching (used by
-  status reporting), and `clear()` drops the entry and bumps a generation counter,
-  so an answer that is still in flight cannot write itself back;
+- concurrent callers can share an in-flight request for the same target;
+- a failed fetch may return the last good snapshot of that target with
+  `stale: true`; without a snapshot the error is passed to the caller;
+- `refresh()` is `get({ force: true })`; `peek()` reads without fetching.
+  `clear()` discards the snapshot and aborts the previous request. Late answers
+  from a previous generation cannot be stored or returned as current data;
 - `ttlMs` is a number or a function of the current configuration, so the cache
   lifetime follows `coefficients.refreshMinutes` without recreating the cache;
 - `now` is injectable, so TTL behaviour is tested without sleeping.
@@ -216,23 +202,24 @@ while the cache is fresh costs no catalog request at all.
 | --- | --- |
 | path outside the `/cvc` prefix | `404` |
 | route of a disabled function | `404` |
-| `Sec-Fetch-Site: cross-site` | `403` |
+| valid DSH authentication missing | `401` |
+| access forbidden by DSH or cross-site request | `403` |
+| internal authorization check failure | `503` |
 | `PUT` or `POST` without `application/json` | `415` |
 | body over 64 KB | `413` |
-| `POST /cvc/run` refused by the shrink guard or by a stale catalog | `409` with the run result |
+| target or catalog conflict, or a settings reload during save | `409`; `/cvc/run` includes the run result |
 | wrong method on a known path | `405` with an `allow` header |
 | malformed JSON in the body | `400` |
 
-The order matters: the fence runs before the path is looked at, so a cross-site
-request never learns whether a route exists, and the content-type check runs
-before dispatch, so a write cannot reach a handler without being declared JSON.
-`409` on `/cvc/run` is a decision, not a failure: the guard refused to write a
-catalog that is smaller than `minModelRatio` of the current count, or the catalog
-is stale. Other run failures (no route, no key, network) answer `200` with
-`ok: false` and the diagnostic body, the same shape the `cvc_catalog` tool
-returns.
+Before dispatch, DSH's `connection.requestRejection` checks Host, Origin and
+session authentication. The web UI uses its existing same-origin DSH session
+cookie. The prefix is absent without a compatible `connection` service; enabled
+agent tools remain available. The additional cross-site filter also runs before
+dispatch. `409` on `/cvc/run` reports a missing or changed target, a catalog
+guard refusal or cancellation. Missing credentials and network failures yield
+`200` with `ok: false`, in the same result shape as the `cvc_catalog` tool.
 
-Routes are registered as one prefix (`/cvc`) on `ctx.webServer.attach`, and the
+Routes are registered as one prefix (`/cvc`) on `ctx.webServer.register`, and the
 plugin keeps an internal table of sub-paths. One prefix registration per plugin is
 deliberate: two `webServer.register` calls for the same prefix conflict, and with a
 private table a disabled function simply removes its own sub-path and answers
@@ -280,14 +267,13 @@ provider text.
 | `GET` | `/cvc/balance` | — | `{providers: [{provider, displayName, baseURL, apiKeyEnv, keySet, balanceUnits, spentSinceLast, balanceError}], fetchedAt}` |
 | `GET` | `/cvc/health` | — | `{ok, version}` |
 
-`PUT /cvc/config` and `POST /cvc/run` are writes: the first writes the plugin row,
-the second writes the models and the allowlist. Both go through
-`ctx.configEditor.edit()`, which preserves the rest of the patch file, its
-comments and other plugins' rows. Saving the panel loses nothing it does not own:
-`buildState` reports the effective configuration (the bundle layer with the profile
-override on top) and `PUT` writes the row back only through that editor; a save
-whose value equals the schema defaults removes the override instead of writing a
-copy of the defaults into the patch.
+`PUT /cvc/config` writes the plugin row; `POST /cvc/run` writes models and the
+allowlist only for `apply`. Both use `ctx.configEditor.edit()`. The profile
+override replaces the row config rather than merging with the bundle config.
+Saving the defaults removes the override and restores the inherited config.
+A successful `PUT` returns the configuration running after Loader reconciliation.
+If the plugin reloads while saving, refresh the settings after `409` to see
+what is active; do not assume the write was undone.
 
 ## Where each decision is made
 
@@ -320,11 +306,12 @@ A run is `plan` or `apply`; both build the same candidate list:
    reports added / removed / changed.
 4. The shrink guard refuses an `apply` when the candidate count is below
    `minModelRatio` of the current count, unless `force: true`.
-5. `apply` writes the models and, with `syncAllowlist`, the
-   `subagent-model-selection-settings.allowedModels` list. Both writes read the
-   current value inside the editor callback, so a concurrent edit is not
-   overwritten. The write happens only when something actually changed;
-   a second apply is a no-op.
+5. `apply` rechecks the target and reads current models under the editor lock.
+   The separate `allowedModels` edit, when enabled, also checks the target and
+   current model ids under the lock. `force` cannot bypass these checks or allow
+   a cancelled run to start a further write. If a conflict prevents an allowlist
+   update after the models were saved, the result includes a warning and the
+   completed model write remains in effect.
 6. Timer runs are the same code path with `apply` and no `force`.
 
 The `cvc_catalog` tool exposes `status`, `plan` and `apply`; `status` answers
@@ -365,10 +352,10 @@ already owned by the built-in badge, and a second registration would displace it
   the other providers from answering;
 - `spentSinceLast` is the drop between the previous and the current reading and
   lives in the memory of the process, so it is lost on restart;
-- the `cvc_balance` tool returns the last snapshot without spending a request. Its
-  rows are `{provider, displayName, keySet, balanceUnits}` — `keySet` is the
-  boolean, and neither `baseURL` nor `apiKeyEnv` is repeated there, because the
-  tool answers the agent rather than rendering a panel.
+- the `cvc_balance` tool returns the last snapshot without making a request.
+  `fetchedAt` is `null` before the first reading; `balanceUnits` and
+  `spentSinceLast` may be `null` when there is no balance reading or no measured
+  decrease, respectively. The result schema uses `oneOf` for these fields.
 
 The browser panel draws the cards, the spend line, the status dot and the drag
 handling. It stores its position in `localStorage` under `cvc:panel-pos`, not
@@ -568,22 +555,18 @@ test/*.mjs                   наборы node --test
      `POST /cvc/run` и относящуюся к каталогу часть `GET /cvc/state`;
    - коэффициенты регистрируют `GET /cvc/coefficients` и клиент общего кэша;
    - баланс регистрирует `GET /cvc/balance` и инструмент `cvc_balance`.
-3. При volatile-обновлении нормализует новую строку и перемонтирует функции,
-   чтобы их таймеры и маршруты увидели новые значения. Выключенная функция
-   освобождает свои маршруты, таймер, инструмент и подписку на кэш в том же
-   такте; её маршрут начинает отвечать `404`. Если изменились `providers` или
-   `catalog`, общий кэш каталога очищается: маршрут или ключ могли стать другими.
+3. При volatile-обновлении нормализует новую строку и перемонтирует затронутые
+   функции. Снятый движок каталога отменяет оставшуюся работу. При изменении
+   `features`, `providers` или `catalog` общий кэш каталога очищается.
 
 Хост-половина объявляет `inject = ['configEditor', 'tools', 'credentials']`,
-поэтому Loader откладывает запуск плагина, а не падает, когда одного из этих
-сервисов ещё нет. Веб-сервер подключается отдельно и необязательно: в профиле
-без него плагин работает, но доступны только его инструменты, а HTTP-маршруты не
-регистрируются.
+поэтому Loader ждёт эти сервисы. HTTP-префикс регистрируется только при наличии
+веб-сервера и совместимого сервиса авторизации `connection`. Без них плагин
+работает на хосте, а включённые инструменты остаются доступны.
 
-Страница настроек не гейтится. Она регистрируется в браузере всегда, потому что
-это единственное место, где переключатели можно включить обратно. Поэтому
-`GET /cvc/state` и `PUT /cvc/config` существуют даже при всех трёх выключенных
-функциях; `POST /cvc/run` существует только при включённой синхронизации.
+Если HTTP доступен, `GET /cvc/state` и `PUT /cvc/config` работают и при всех трёх
+выключенных функциях: их можно включить обратно. `POST /cvc/run` существует
+только при включённой синхронизации.
 
 «Чего выключенная функция не делает» — это проверяемый контракт, а не
 соглашение: `test/gating.test.mjs` утверждает, что выключенная функция не
@@ -602,7 +585,7 @@ test/*.mjs                   наборы node --test
 | `providers` | `match` | `['cheapvibecode.ru']` | хосты, по которым узнаётся провайдер CVC |
 | | `entryId` | `'llm-pi-ai'` | строка патча с маршрутами провайдеров |
 | | `apiKeyEnv` | `'CVC_DEEPSEEK_API_KEY'` | запасное имя ключа |
-| | `baseURL` | `'https://ru.cheapvibecode.ru/v1'` | база, когда у строки нет своего маршрута |
+| | `baseURL` | `'https://ru.cheapvibecode.ru/v1'` | сохранён для совместимости конфига; запросы используют `baseURL` выбранного маршрута |
 | | `timeoutMs` | `20000` | таймаут одного запроса |
 | `catalog` | `provider` | `'cheapvibecode'` | ключ маршрута, чьи `models` записываются |
 | | `autoSync` | `true` | прогон при старте и по интервалу |
@@ -621,14 +604,12 @@ test/*.mjs                   наборы node --test
 
 Два поведения живут в `lib/config.js`, а не в потребителях:
 
-- **Нормализация старого вида.** Плоские ключи 1.x (`entryId`, `provider`,
-  `baseURL`, `apiKeyEnv`, `installerUrls`, `autoSync`, `intervalHours`,
-  `startupDelayMs`, `minModelRatio`, `keepModels`, `syncAllowlist`,
-  `allowlistEntryId`, `levelsCacheMinutes`, `timeoutMs`) остаются в схеме
-  необязательными устаревшими полями. `normalizeConfig` раскладывает их по
-  группам, поэтому профиль, написанный для 1.0.0, загружается без правок.
-  `GET /cvc/state` сообщает `configShape: 'legacy'`, если источником было хоть
-  одно из них, и страница настроек предлагает сохранить один раз.
+- **Нормализация старого вида.** Приоритет `normalizeConfig` для каждого поля:
+  явное значение в группе, плоское значение 1.x, умолчание. Например, плоское
+  `autoSync: false` и явный `keepModels: []` не затираются умолчаниями схемы.
+  `GET /cvc/state` помечает действующую строку как `legacy`, если в ней есть
+  плоские ключи и нет групп. Смешанная строка помечается `v2`, но приоритет
+  значений не меняется.
 - **Проверка.** `validateConfigInput` проверяет значения, которые присылает
   страница настроек, и возвращает имена полей; `PUT /cvc/config` отвечает `400`
   с `fields` и ничего не записывает. Форма проверяет очевидные случаи до
@@ -639,17 +620,13 @@ test/*.mjs                   наборы node --test
 `lib/providers.js` отвечает на один вопрос: какие маршруты `cheapvibecode.ru`
 есть в строке `llm-pi-ai` и как называется ключ каждого?
 
-Поиск читает строки профиля через `ctx.configEditor.entries()` и ищет строку,
-названную `providers.entryId` (по умолчанию `llm-pi-ai`), в три прохода: по
-точному id, по имени пакета адаптера (`@deepseek-ai/dsh-llm-pi-ai`) и по id с
-префиксом группы (`include:llm-pi-ai` и подобные). Кандидат принимается, только
-если он действительно несёт непустой объект `providers`, поэтому строка-дубль с
-`config: {}` не может закончить поиск. Из принятой строки остаются маршруты, чей
-`baseURL` — `https` и чей разобранный hostname равен хосту из `providers.match`
-или оканчивается на `.хост`: `cheapvibecode.ru` покрывает
-`ru.cheapvibecode.ru`, а похожий `cheapvibecode.ru.example.com` и обычный `http`
-не совпадают никогда. Маршрут, добавленный позже в настройках DSH, появляется
-при следующем чтении без перезапуска плагина: поиск идёт по живым строкам.
+`ctx.configEditor.entries()` возвращает действующие адресуемые строки. Для
+синхронизации нужен точный `providers.entryId` (по умолчанию `llm-pi-ai`) или,
+если точного id нет, единственное совпадение с префиксом группы. По имени
+пакета строка не подбирается. В этой строке `catalog.provider` должен указывать
+на маршрут HTTPS, чей хост входит в `providers.match` или является поддоменом
+одного из перечисленных хостов. Этот же маршрут задаёт ссылку на ключ, адрес
+чтения и цель записи моделей.
 
 `apiKeyFor(route, cfg)` возвращает собственный `apiKeyEnv` маршрута, если он
 есть, иначе общий `providers.apiKeyEnv`. `resolveKey(ctx, ref)` разрешает это имя
@@ -659,12 +636,10 @@ test/*.mjs                   наборы node --test
 Другого не принимается: плагин не читает `.env` и переменные окружения сам — это
 работа сервиса ключей.
 
-Общий кэш каталога нацелен на `catalog.provider`. `pickRoute(routes, key)`
-предпочитает маршрут с совпавшим ключом и откатывается к первому найденному
-маршруту CVC, если ключ ни на что не указывает, — чтобы кэшу было что отдать.
-Сама синхронизация каталога адресует `catalog.provider` напрямую: строка, чей
-`provider` не называет ни одного маршрута CVC, валит прогон с `no route "<key>"
-is configured`, а не пишет модели в маршрут, который пользователь не называл.
+Для чтения коэффициентов можно искать по имени пакета адаптера или выбрать
+другой подходящий маршрут CVC, если точного нет. Запасной маршрут для
+коэффициентов не становится источником данных для записи каталога. Баланс
+перечисляет маршруты CVC и не выбирает цель записи каталога.
 
 Все три функции используют этот один модуль. До 2.0.0 у плагина каталога, у
 плагина коэффициентов и у плагина баланса был свой код поиска, и исправление в
@@ -677,18 +652,17 @@ is configured`, а не пишет модели в маршрут, которы�
 
 - `get({ force })` возвращает кэшированный каталог или забирает его, когда
   записи нет, она старше `ttlMs` или передан `force`;
-- параллельные вызовы делят один запрос вместо двух;
-- неудачный запрос не теряет последний удачный ответ: `get` продолжает его
-  отдавать с `stale: true` и текстом ошибки, а следующий вызов повторяет
-  попытку. Если снимка ещё нет, ошибка пробрасывается;
-- `refresh()` — это `get({ force: true })`; `peek()` читает без запроса (им
-  пользуется отчёт о состоянии), а `clear()` выбрасывает запись и увеличивает
-  счётчик поколения, поэтому ещё летящий ответ не может записать себя обратно;
+- параллельные вызовы для одного маршрута могут делить уже начатый запрос;
+- при ошибке можно вернуть последний успешный снимок того же маршрута с
+  `stale: true`; если снимка нет, ошибка передаётся вызывающему;
+- `refresh()` — это `get({ force: true })`; `peek()` читает без запроса.
+  `clear()` удаляет снимок и отменяет предыдущий запрос. Запоздалый ответ
+  старого поколения не записывается в кэш и не выдаётся как актуальный;
 - `ttlMs` — число или функция от текущего конфига, поэтому время жизни кэша
   следует за `coefficients.refreshMinutes` без пересоздания кэша;
 - `now` инъектируется, поэтому поведение TTL проверяется без сна.
 
-Синхронизация каталога и коэффициенты читают один и тот же кэш. В этом и смысл
+Синхронизация каталога и коэффициенты читают общий кэш для одного маршрута. В этом и смысл
 модуля: один `GET /v1/models` наполняет и список `models`, записываемый в патч, и
 карту множителей, рисуемую в селекторе. Обновление бейджей, попавшее в свежий
 кэш, не стоит ни одного запроса к каталогу.
@@ -701,22 +675,25 @@ is configured`, а не пишет модели в маршрут, которы�
 | --- | --- |
 | путь вне префикса `/cvc` | `404` |
 | маршрут выключенной функции | `404` |
-| `Sec-Fetch-Site: cross-site` | `403` |
+| нет действующей аутентификации DSH | `401` |
+| DSH запретил доступ или запрос межсайтовый | `403` |
+| внутренняя ошибка проверки доступа | `503` |
 | `PUT` или `POST` без `application/json` | `415` |
 | тело больше 64 КБ | `413` |
-| `POST /cvc/run` отклонён guard-ом от усыхания или устаревшим каталогом | `409` с результатом прогона |
+| конфликт маршрута или каталога, либо перезагрузка во время сохранения настроек | `409`; `/cvc/run` включает результат прогона |
 | неверный метод на известном пути | `405` с заголовком `allow` |
 | битый JSON в теле | `400` |
 
-Порядок важен: фенс срабатывает раньше разбора пути, поэтому межсайтовый запрос
-никогда не узнаёт, существует ли маршрут, а проверка content-type идёт до
-диспетчеризации, поэтому запись не может дойти до обработчика, не объявив себя
-JSON. `409` на `/cvc/run` — это решение, а не сбой: guard отказался записывать
-каталог меньше `minModelRatio` от текущего числа, либо каталог устарел. Прочие
-неудачи прогона (нет маршрута, нет ключа, сеть) отвечают `200` с `ok: false` и
-диагностическим телом — той же формой, что возвращает инструмент `cvc_catalog`.
+До вызова обработчика `connection.requestRejection` применяет правила DSH
+для Host и Origin и проверяет аутентификацию сессии. Веб-интерфейс использует
+обычный cookie сессии в пределах того же origin. Без совместимого `connection`
+префикс не регистрируется; включённые инструменты остаются доступны.
+Межсайтовые запросы также отбрасываются до обработчика. `409` на `/cvc/run`
+означает, что маршрут не найден или изменился, сработала защита каталога либо
+прогон отменён. Если нет ключа или произошла сетевая ошибка, маршрут отвечает
+`200` с `ok: false` в формате инструмента `cvc_catalog`.
 
-Маршруты регистрируются одним префиксом (`/cvc`) через `ctx.webServer.attach`, и
+Маршруты регистрируются одним префиксом (`/cvc`) через `ctx.webServer.register`, и
 плагин держит собственную таблицу подпутей. Одна регистрация префикса на плагин
 намеренна: две регистрации одного префикса на веб-сервере конфликтуют, а с
 собственной таблицей выключенная функция просто убирает свой подпуть и отвечает
@@ -764,14 +741,13 @@ OpenAI-совместимой базой (`…/v1`), а эндпоинт бал�
 | `GET` | `/cvc/balance` | — | `{providers: [{provider, displayName, baseURL, apiKeyEnv, keySet, balanceUnits, spentSinceLast, balanceError}], fetchedAt}` |
 | `GET` | `/cvc/health` | — | `{ok, version}` |
 
-`PUT /cvc/config` и `POST /cvc/run` — записи: первая пишет строку плагина, вторая
-пишет модели и список сабагентов. Обе идут через `ctx.configEditor.edit()`,
-который сохраняет остальной файл патча, комментарии и строки чужих плагинов.
-Сохранение через страницу ничего чужого не теряет: `buildState` отдаёт
-действующий конфиг (слой бандла с наложенным переопределением профиля), а `PUT`
-пишет строку обратно только этим редактором; сохранение со значением, равным
-умолчаниям схемы, удаляет переопределение, а не записывает копию умолчаний в
-патч.
+`PUT /cvc/config` пишет строку плагина; `POST /cvc/run` пишет модели и список
+сабагентов только при действии `apply`. Оба используют `ctx.configEditor.edit()`.
+Переопределение профиля заменяет конфиг строки целиком, а не сливается с
+конфигом бандла. Сохранение умолчаний убирает переопределение и возвращает
+унаследованный конфиг. Успешный `PUT` сообщает фактически применённый конфиг
+после обновления Loader. Если DSH перезагрузил плагин во время сохранения,
+после `409` перечитайте настройки: не считайте уже выполненную запись отменённой.
 
 ## Где принимается какое решение
 
@@ -803,11 +779,12 @@ OpenAI-совместимой базой (`…/v1`), а эндпоинт бал�
    сообщает добавленные, удалённые и изменённые.
 4. Guard от усыхания отклоняет `apply`, если число кандидатов ниже
    `minModelRatio` от текущего числа, кроме случая `force: true`.
-5. `apply` пишет модели и, при `syncAllowlist`, список
-   `subagent-model-selection-settings.allowedModels`. Обе записи читают текущее
-   значение внутри колбэка редактора, поэтому параллельная правка не
-   затирается. Запись выполняется только при реальном изменении; второй `apply`
-   ничего не делает.
+5. `apply` повторно проверяет маршрут и читает текущий список моделей под
+   блокировкой редактора. Если включён `syncAllowlist`, отдельная правка
+   `allowedModels` тоже проверяет маршрут и текущие id моделей под блокировкой.
+   `force` не обходит эти проверки и не даёт отменённому прогону начать
+   следующую запись. Если конфликт блокирует правку списка после сохранения
+   моделей, результат содержит предупреждение, а запись моделей остаётся в силе.
 6. Прогоны по таймеру — тот же путь с `apply` и без `force`.
 
 Инструмент `cvc_catalog` открывает `status`, `plan` и `apply`; `status` отвечает
@@ -848,10 +825,10 @@ displayName, contextWindow}` и отдаёт это на `GET /cvc/coefficients`
   мешает остальным ответить;
 - `spentSinceLast` — падение между прошлым и текущим замером, и живёт он в
   памяти процесса, поэтому теряется при перезапуске;
-- инструмент `cvc_balance` возвращает последний снимок, не тратя запрос. Его
-  строки — `{provider, displayName, keySet, balanceUnits}`, где `keySet` — булев
-  факт наличия ключа; `baseURL` и `apiKeyEnv` там не повторяются, потому что
-  инструмент отвечает агенту, а не рисует панель.
+- инструмент `cvc_balance` возвращает последний снимок без нового запроса.
+  До первого замера `fetchedAt` равно `null`. `balanceUnits` и `spentSinceLast`
+  могут быть `null`, если баланс не прочитан или его уменьшение не зафиксировано
+  соответственно. Схема результата описывает это через `oneOf`.
 
 Панель в браузере рисует карточки, строку расхода, точку состояния и
 перетаскивание. Позицию она хранит в `localStorage` под ключом `cvc:panel-pos`, а

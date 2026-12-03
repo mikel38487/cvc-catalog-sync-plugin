@@ -34,6 +34,7 @@ function makeEditor({ entries = [], layers = [], documentPath = 'C:/tmp/cordis.p
     async edit(entry, change) {
       const layer = layers.find((item) => item.entry === entry)
       const next = change(entry.options.config, layer?.inherited ?? {})
+      entry.options.config = next
       editor.edits.push(next)
       return JSON.stringify(next)
     },
@@ -188,28 +189,45 @@ test('маршруты /state и /config регистрируются и сни�
   assert.deepEqual(router.paths(), [])
 })
 
-test('onAfterWrite получает применённый конфиг', async () => {
+test('PUT /config возвращает фактический конфиг после reset', async () => {
   const router = createRouter()
-  const row = { options: { id: ROW, config: {} } }
-  const editor = makeEditor({ entries: [row], layers: [{ entry: row, inherited: {}, override: {} }] })
-  const applied = []
+  const row = { options: { id: ROW, config: { catalog: { autoSync: true } } } }
+  const inherited = { autoSync: false, intervalHours: 3 }
+  const editor = makeEditor({ entries: [row], layers: [{ entry: row, inherited, override: row.options.config }] })
   installStateRoutes(router, {
     ctx: makeCtx({ configEditor: editor }),
     rowId: ROW,
     version: '2.0.0',
-    readConfig: () => normalizeConfig({}),
+    readConfig: () => normalizeConfig(row.options.config),
     store: createStateStore(),
-    onAfterWrite: (config) => applied.push(config),
   })
   const answer = await callRoute(router, {
-    method: 'PUT',
-    path: '/config',
-    headers: { 'content-type': 'application/json' },
-    body: { config: { catalog: { intervalHours: 3 } } },
+    method: 'PUT', path: '/config', headers: { 'content-type': 'application/json' }, body: { config: {} },
   })
   assert.equal(answer.status, 200)
-  assert.equal(applied.length, 1)
-  assert.equal(applied[0].catalog.intervalHours, 3)
+  assert.equal(answer.json.config.catalog.autoSync, false)
+  assert.equal(answer.json.config.catalog.intervalHours, 3)
+})
+
+test('старый обработчик /config не пишет после перезагрузки до callback редактора', async () => {
+  const router = createRouter()
+  const row = { options: { id: ROW, config: {} } }
+  const editor = makeEditor({ entries: [row] })
+  const edit = editor.edit.bind(editor)
+  editor.edit = (entry, change) => {
+    dispose()
+    return edit(entry, change)
+  }
+  const dispose = installStateRoutes(router, {
+    ctx: makeCtx({ configEditor: editor }), rowId: ROW, version: '2.0.0',
+    readConfig: () => normalizeConfig(row.options.config), store: createStateStore(),
+  })
+  const answer = await callRoute(router, {
+    method: 'PUT', path: '/config', headers: { 'content-type': 'application/json' }, body: { autoSync: false },
+  })
+  assert.equal(answer.status, 409)
+  assert.match(answer.json.error, /reloaded/)
+  assert.deepEqual(editor.edits, [])
 })
 
 test('PUT /config принимает конфиг и без обёртки {config}', async () => {
@@ -220,7 +238,7 @@ test('PUT /config принимает конфиг и без обёртки {conf
     ctx: makeCtx({ configEditor: editor }),
     rowId: ROW,
     version: '2.0.0',
-    readConfig: () => normalizeConfig({}),
+    readConfig: () => normalizeConfig(row.options.config),
     store: createStateStore(),
   })
   const answer = await callRoute(router, {

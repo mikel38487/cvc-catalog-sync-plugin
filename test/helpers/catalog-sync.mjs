@@ -4,7 +4,7 @@
  * Настоящий профиль DSH не читается и не пишется: `configEditor` имитирует
  * контракт DSH — `edit` отдаёт конфиг **на момент блокировки**, после
  * асинхронной паузы, поэтому плагин обязан собирать модели из этого значения,
- * а не из снимка, прочитанного до неё. Каталог приходит от `deps.cache`,
+ * а не из снимка, прочитанного до неё. Каталог приходит от `deps.readCatalog`,
  * уровни — от `deps.api.fetchLevels`.
  *
  * @module test/catalog-sync-support
@@ -33,7 +33,7 @@ export function makeEditor(options = {}) {
   const modelEntry = {
     options: {
       id: 'llm-pi-ai',
-      config: { providers: { cheapvibecode: { models: options.models ?? [] } } },
+      config: { providers: { cheapvibecode: { baseURL: 'https://ru.cheapvibecode.ru/v1', models: options.models ?? [] } } },
     },
     fiber: { state: 'active' },
   }
@@ -215,6 +215,7 @@ export function makeHarness(options = {}) {
     api,
     providers: {},
     cache,
+    readCatalog: () => cache.get({ force: true }),
     store,
     routes: () => [],
     key: async () => 'test-key',

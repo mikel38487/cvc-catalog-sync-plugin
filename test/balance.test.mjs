@@ -453,7 +453,8 @@ test('выключенная функция: маршрут отвечает 404
 })
 
 test('404 при features.balance=false: через общий роутер, пока и после включения', async () => {
-  const { deps, router } = makeDeps({ routes: [ROUTE_A] })
+  const fetchImpl = queuedFetch([() => response(200, { token_balance: 1 })])
+  const { deps, router } = makeDeps({ fetchImpl, routes: [ROUTE_A] })
   // Так каркас ведёт себя при выключенном переключателе: register не зовётся,
   // маршрут отсутствует в таблице, а ответ даёт общий роутер.
   const disabled = await call(router)
@@ -501,16 +502,32 @@ test('инструмент до первого замера: пусто и по�
 test('инструмент отдаёт последний замер без нового запроса', async () => {
   const fetchImpl = queuedFetch([
     () => response(200, { token_balance: 1000 }),
+    () => response(200, { token_balance: 1000 }),
+    () => response(403, {}),
     () => response(200, { token_balance: 900 }),
   ])
   const { deps, router } = makeDeps({ fetchImpl, routes: [ROUTE_A] })
   const dispose = register({}, deps)
-  await call(router)
-  await call(router)
   const spec = tool(deps)
+  const status = () => spec.execute({ action: 'status' }, { signal: new AbortController().signal })
 
-  const value = await spec.execute({ action: 'status' }, { signal: new AbortController().signal })
-  assert.equal(fetchImpl.calls.length, 2, 'вызов инструмента не открывает третий запрос')
+  for (const [units, spent, error] of [
+    [1000, null, ''], // Первый замер.
+    [1000, null, ''], // Баланс не изменился.
+    [null, null, 'unauthorized (HTTP 403)'], // Ошибка маршрута.
+  ]) {
+    await call(router)
+    const reading = await status()
+    assert.equal(reading.ok, true)
+    assert.equal(typeof reading.fetchedAt, 'string')
+    assert.equal(reading.providers[0].balanceUnits, units)
+    assert.equal(reading.providers[0].spentSinceLast, spent)
+    assert.equal(reading.providers[0].balanceError, error)
+  }
+
+  await call(router)
+  const value = await status()
+  assert.equal(fetchImpl.calls.length, 4, 'инструмент не открывает ни одного запроса')
   assert.equal(value.ok, true)
   assert.equal(value.providers.length, 1)
   assert.deepEqual(Object.keys(value.providers[0]).sort(), [
@@ -548,17 +565,22 @@ test('состояние функции привязано к набору deps:
   const second = makeDeps({ routes: [] })
   assert.equal(stateFor(second.deps).last, null, 'новый набор deps не видит чужого снимка')
 })
-test('схема инструмента cvc_balance проходит проверку DSH: только одиночные типы', () => {
-  // DSH отвергает `type: ['number','null']` при регистрации инструмента и
-  // оставляет функцию неактивной. Отсутствующее значение — просто отсутствующий
-  // ключ, а не null, поэтому массивы типов в схеме не нужны.
-  const { deps } = makeDeps({})
-  const spec = tool(deps)
+
+test('схема cvc_balance допускает null через oneOf, а не массив типов', () => {
+  // DSH отвергает массивы type при регистрации и проверяет значение до рендера.
+  // Проверяем объявленный контракт без зависимости от установленного DSH.
+  const { deps } = makeDeps()
+  const { schema } = tool(deps).output
+  const { fetchedAt, providers } = schema.properties
+  const { balanceUnits, spentSinceLast } = providers.items.properties
+  assert.deepEqual(fetchedAt, { oneOf: [{ type: 'string' }, { type: 'null' }] }, 'до первого замера нет даты')
+  assert.deepEqual(balanceUnits, { oneOf: [{ type: 'number' }, { type: 'null' }] }, 'при ошибке нет баланса')
+  assert.deepEqual(spentSinceLast, { oneOf: [{ type: 'number' }, { type: 'null' }] }, 'расход есть не у каждого замера')
+
   const walk = (node, path) => {
     if (node === null || typeof node !== 'object') return
     if (Array.isArray(node.type)) assert.fail(`type-массив в схеме: ${path}`)
     for (const [key, child] of Object.entries(node)) walk(child, `${path}.${key}`)
   }
-  walk(spec.output?.schema ?? {}, 'output.schema')
-  assert.ok(spec.name.length > 0)
+  walk(schema, 'output.schema')
 })

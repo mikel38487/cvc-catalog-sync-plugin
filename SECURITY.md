@@ -43,9 +43,14 @@ routes on the same origin as the DSH web UI:
 - `GET /cvc/balance` — the balance button and panel;
 - `GET /cvc/health` — a version probe.
 
-A request with `Sec-Fetch-Site: cross-site` is refused with `403`, a write
-(`PUT` or `POST`) without `application/json` with `415`, and a body over 64 KB
-with `413`.
+Before dispatching any `/cvc` route, the plugin checks access through DSH's
+`connection.requestRejection`. The signed-in web UI uses its existing DSH
+session cookie. A missing or invalid DSH session yields `401` for a browser
+request; forbidden access, including cross-site requests, yields `403`.
+If the authorization check fails internally, the plugin returns `503`. Without
+a compatible authorization service the prefix is not registered. The plugin
+requires `application/json` for `PUT` or `POST` (`415` otherwise) and limits
+request bodies to 64 KB.
 
 ## The API key
 
@@ -71,9 +76,9 @@ The key is only ever placed in the `Authorization` header of the requests above.
 
 A `401` or `403` from the provider is treated as a normal failed request: the
 answer says which provider failed and why, the panel keeps showing the previous
-numbers, and nothing is retried in a loop. A `403` from the browser fence
-(`Sec-Fetch-Site: cross-site`) and a `403` from the provider are different
-things and are reported separately.
+numbers, and nothing is retried in a loop. A `401` or `403` from `/cvc` access
+checks concerns the DSH session; a provider `401` or `403` concerns the separate
+CVC request and is reported separately.
 
 ## What the plugin writes
 
@@ -89,9 +94,13 @@ either; its "spend since the previous reading" delta lives in the memory of the
 DSH process and disappears on restart.
 
 Writes to the patch go through `ctx.configEditor.edit()`, which keeps the rest of
-the file, its comments and other plugins' rows. The plugin has no other file
-access: it does not read the profile directory, does not scan the disk, and does
-not spawn processes.
+the file, its comments and other plugins' rows. Catalog sync requires the same
+configured CVC route for reading and writing, and rechecks it under the editor
+lock. The allowlist is updated separately: if a conflict prevents that edit
+once the models have been saved, the result reports a warning and the model
+write remains in effect.
+The plugin does not read the profile directory directly, scan the disk or spawn
+processes.
 
 ## The browser half
 
@@ -205,8 +214,13 @@ protection, pinned actions, and provenance on npm releases.
 - `GET /cvc/balance` — кнопка и панель баланса;
 - `GET /cvc/health` — проверка версии.
 
-Запрос с `Sec-Fetch-Site: cross-site` отклоняется с `403`, запись (`PUT` или
-`POST`) без `application/json` — с `415`, тело больше 64 КБ — с `413`.
+Перед обработкой любого маршрута `/cvc` плагин проверяет доступ через
+`connection.requestRejection` DSH. Веб-интерфейс использует обычный cookie
+сессии DSH. Без действующей сессии запрос браузера получает `401`; при запрете
+доступа, в том числе для межсайтового запроса, — `403`. Если сама проверка
+не сработала, плагин отвечает `503`. Без совместимого сервиса авторизации
+префикс не регистрируется. Для `PUT` и `POST` обязателен `application/json`
+(иначе `415`); размер тела ограничен 64 КБ.
 
 ## Ключ
 
@@ -232,8 +246,8 @@ protection, pinned actions, and provenance on npm releases.
 
 `401` или `403` от провайдера — обычный неудачный запрос: ответ говорит, какой
 провайдер отказал и почему, панель продолжает показывать прошлые цифры, а цикл
-повторов не запускается. `403` от браузерного фенса (`Sec-Fetch-Site:
-cross-site`) и `403` от провайдера — разные вещи и сообщаются раздельно.
+повторов не запускается. `401` и `403` при проверке доступа к `/cvc` относятся
+к сессии DSH, а такие же коды от провайдера — к отдельному запросу в CVC.
 
 ## Что плагин записывает
 
@@ -249,8 +263,12 @@ cross-site`) и `403` от провайдера — разные вещи и с�
 при перезапуске.
 
 Запись в патч идёт через `ctx.configEditor.edit()`, который сохраняет остальной
-файл, комментарии и строки чужих плагинов. Другого доступа к файлам у плагина
-нет: он не читает каталог профиля, не сканирует диск и не запускает процессы.
+файл, комментарии и строки чужих плагинов. Синхронизация читает и обновляет один
+и тот же настроенный маршрут CVC и повторно проверяет его под блокировкой
+редактора. Список сабагентов обновляется отдельно: если конфликт не даёт
+изменить список после сохранения моделей, результат содержит предупреждение,
+а запись моделей остаётся в силе. Плагин не читает каталог профиля напрямую, не
+сканирует диск и не запускает процессы.
 
 ## Браузерная половина
 

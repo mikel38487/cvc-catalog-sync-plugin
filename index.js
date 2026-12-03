@@ -35,7 +35,10 @@ import { CvcApiError, fetchModels } from './lib/cvc-api.js'
 import * as httpModule from './lib/http.js'
 import { CVC_PREFIX, createRouter, methodNotAllowed, sendJson } from './lib/http.js'
 import * as providersModule from './lib/providers.js'
-import { apiKeyFor, pickRoute, resolveKey, resolveRoutes } from './lib/providers.js'
+import {
+  apiKeyFor, catalogTarget, findEditableRow, findProviderEntry, pickRoute,
+  resolveKey, resolveRoutes, routesFromEntry, sameCatalogTarget,
+} from './lib/providers.js'
 import { createStateStore, installStateRoutes } from './lib/state.js'
 
 /** Идентификатор строки композиции; совпадает с id в cordis.patch.yml. */
@@ -110,37 +113,43 @@ export function apply(ctx, config = {}) {
     if (level === 'error') console.error(line)
   }
 
-  /**
-   * Загрузить общий снимок каталога: выбранный маршрут, ключ, `GET /models`.
-   *
-   * Используется кэшем, который делят каталог и коэффициенты; баланс ходит
-   * своим запросом за `token_balance`.
-   * @returns {Promise<{ models: Array<Record<string, unknown>>, providers: Array<{ provider: string, displayName: string }>, fetchedAt: string }>}
-   */
-  async function loadCatalog() {
-    const snapshot = current
-    const routes = resolveRoutes(ctx, snapshot)
-    const route = pickRoute(routes, snapshot.catalog.provider)
-    if (route === undefined) {
-      throw new CvcApiError(
-        'no-route',
-        `provider route "${snapshot.catalog.provider}" is not configured in "${snapshot.providers.entryId}"`,
-      )
-    }
-    const key = await resolveKey(ctx, apiKeyFor(route, snapshot))
-    const models = await fetchModels({ baseURL: route.baseURL, key, timeoutMs: snapshot.providers.timeoutMs })
-    return {
-      models,
-      providers: routes.map((item) => ({ provider: item.provider, displayName: item.displayName })),
-      fetchedAt: new Date().toISOString(),
-    }
-  }
-
-  /** Общий кэш каталога; TTL следует за `coefficients.refreshMinutes`. */
+  /** Общий кэш синхронизации и коэффициентов для одного конкретного маршрута. */
+  let cachedTarget
   const cache = createCatalogCache({
-    client: loadCatalog,
+    async client(signal) {
+      const target = cachedTarget
+      const cfg = current
+      const providers = routesFromEntry(target.row.entry, cfg)
+        .map(({ provider, displayName }) => ({ provider, displayName }))
+      const key = await resolveKey(ctx, target.keyRef)
+      signal.throwIfAborted()
+      const models = await fetchModels({ baseURL: target.route.baseURL, key, timeoutMs: cfg.providers.timeoutMs, signal })
+      return { models, providers, fetchedAt: new Date().toISOString() }
+    },
     ttlMs: () => Math.max(1, current.coefficients.refreshMinutes) * 60000,
   })
+
+  function cacheFor(target) {
+    if (!sameCatalogTarget(cachedTarget, target)) {
+      cachedTarget = target
+      cache.clear()
+    }
+    return cache
+  }
+
+  /** Коэффициенты могут использовать запасной маршрут; запись каталога — нет. */
+  async function coefficientsCacheRead() {
+    const cfg = current
+    const wanted = cfg.catalog.provider
+    const exact = catalogTarget(findEditableRow(ctx, cfg.providers.entryId), cfg, wanted)
+    if (exact !== undefined) return cacheFor(exact).get()
+
+    const { entry } = findProviderEntry(ctx, cfg.providers.entryId)
+    const route = pickRoute(routesFromEntry(entry, cfg), wanted)
+    const fallback = route === undefined ? undefined : catalogTarget(entry, cfg, route.provider)
+    if (fallback !== undefined) return cacheFor(fallback).get()
+    throw new CvcApiError('no-route', `provider route "${wanted}" is not configured in "${cfg.providers.entryId}"`)
+  }
 
   /**
    * Общие зависимости функций.
@@ -164,7 +173,9 @@ export function apply(ctx, config = {}) {
       http: httpModule,
       api: apiModule,
       providers: providersModule,
-      cache,
+      cache: { get: coefficientsCacheRead },
+      /** Тот же маршрут, который движок уже проверил как цель записи. */
+      readCatalog: (target) => cacheFor(target).get({ force: true }),
       store,
       /** Маршруты CheapVibeCode по текущему конфигу. */
       routes: () => resolveRoutes(ctx, current),
@@ -240,16 +251,21 @@ export function apply(ctx, config = {}) {
     if (sameConfig(next, current)) return
     const previous = current
     current = next
-    // Смена самих переключателей снимает все функции — это одна операция; для
-    // обычных настроек перемонтируется только затронутая функция.
-    const remount = new Set()
     const featuresChanged = !sameConfig(previous.features, next.features)
+    const providersChanged = !sameConfig(previous.providers, next.providers)
+    const catalogChanged = !sameConfig(previous.catalog, next.catalog)
+    if (featuresChanged || providersChanged || catalogChanged) {
+      cachedTarget = undefined
+      cache.clear()
+    }
+    // Смена переключателей снимает все функции. Изменение каталога меняет
+    // источник и для коэффициентов, поэтому их ожидающий ответ тоже снимаем.
+    const remount = new Set()
     if (featuresChanged) {
       for (const feature of FEATURE_KEYS) remount.add(feature)
     } else {
-      const providersChanged = !sameConfig(previous.providers, next.providers)
-      if (providersChanged
-        || (previous.features.catalogSync === true && !sameConfig(previous.catalog, next.catalog))) remount.add('catalogSync')
+      if (providersChanged || (previous.features.catalogSync === true && catalogChanged)) remount.add('catalogSync')
+      if (previous.features.coefficients === true && catalogChanged) remount.add('coefficients')
       if (providersChanged
         || (previous.features.coefficients === true && !sameConfig(previous.coefficients, next.coefficients))) remount.add('coefficients')
       if (providersChanged
@@ -258,9 +274,6 @@ export function apply(ctx, config = {}) {
     for (const feature of remount) unmountFeature(feature)
     for (const feature of FEATURE_KEYS) {
       if (current.features[feature] === true) mountFeature(feature)
-    }
-    if (!sameConfig(previous.providers, current.providers) || !sameConfig(previous.catalog, current.catalog)) {
-      cache.clear()
     }
     log('info', 'configuration updated without restart')
   }
@@ -275,7 +288,6 @@ export function apply(ctx, config = {}) {
         version: VERSION,
         readConfig: () => current,
         store,
-        onAfterWrite: (next) => applyConfig(next),
       }),
       router.register('health', (req, res) => {
         if (String(req.method ?? 'GET').toUpperCase() !== 'GET') {
@@ -307,11 +319,12 @@ export function apply(ctx, config = {}) {
   // Выключение плагина снимает всё, что зарегистрировали функции.
   ctx.effect(() => () => {
     for (const feature of FEATURE_KEYS) unmountFeature(feature)
+    cache.clear()
   }, 'cvc-catalog-sync: feature teardown')
 
-  // Веб-сервер есть не в каждом профиле: без него плагин живёт инструментами.
-  ctx.inject(['webServer'], (web) => {
-    web.effect(() => router.attach(web.webServer), 'cvc-catalog-sync: browser API')
+  // Без веб-сервера или штатной авторизации плагин живёт инструментами.
+  ctx.inject(['webServer', 'connection'], (web) => {
+    web.effect(() => router.attach(web.webServer, web.connection), 'cvc-catalog-sync: browser API')
   })
 
   // Своя страница настроек: форма строится клиентом, автогенерация не нужна.

@@ -13,6 +13,38 @@ under one prefix.
 
 ## [Unreleased]
 
+## [2.0.3] - 2026-12-03
+
+### English
+
+- **Access:** The plugin's web routes use DeepSeek Harness authorization. A
+  profile without a compatible authorization service does not expose `/cvc`;
+  the agent tools remain available.
+- **Catalog:** The read and write use the same configured CVC route. Obsolete
+  runs cannot start a new write after the target or settings change, and the
+  subagent list is checked separately before it is updated.
+- **Settings:** Explicit 2.x values take precedence over flat 1.x values, which
+  take precedence over defaults. This preserves settings such as
+  `autoSync: false`. Saving returns the configuration actually active in DSH.
+- **Balance:** `cvc_balance status` now passes DSH validation when there is no
+  reading yet, no spending delta, or a provider could not be read.
+
+### Русский
+
+- **Доступ:** Веб-маршруты плагина используют штатную авторизацию DeepSeek
+  Harness. Без совместимого сервиса авторизации `/cvc` не открывается;
+  инструменты агента остаются доступны.
+- **Каталог:** Чтение и запись используют один настроенный маршрут CVC.
+  Устаревший прогон не может начать новую запись после смены цели или настроек
+  синхронизации. Список сабагентов проверяется отдельно перед обновлением.
+- **Настройки:** Явные значения 2.x важнее плоских ключей 1.x, а старые ключи
+  важнее умолчаний. Это сохраняет, например, `autoSync: false`. После
+  сохранения плагин возвращает действующие настройки DSH.
+- **Баланс:** `cvc_balance status` проходит проверку DSH, даже если замера ещё
+  нет, расход не рассчитан или провайдер не ответил.
+
+## [2.0.2] - 2026-11-22
+
 ### Fixed
 
 - **A multiplier of `0.001` was shown as `×0`.** The browser badge rounded to two
@@ -208,6 +240,8 @@ First public release.
   linearly, slash trimming no longer uses a regular expression, and the settings
   routes were narrowed to the ones the page needs.
 
-[Unreleased]: https://github.com/mikel38487/cvc-catalog-sync-plugin/compare/v2.0.0...HEAD
+[Unreleased]: https://github.com/mikel38487/cvc-catalog-sync-plugin/compare/v2.0.3...HEAD
+[2.0.3]: https://github.com/mikel38487/cvc-catalog-sync-plugin/compare/v2.0.2...v2.0.3
+[2.0.2]: https://github.com/mikel38487/cvc-catalog-sync-plugin/releases/tag/v2.0.2
 [2.0.0]: https://github.com/mikel38487/cvc-catalog-sync-plugin/compare/v1.0.0...v2.0.0
 [1.0.0]: https://github.com/mikel38487/cvc-catalog-sync-plugin/releases/tag/v1.0.0
