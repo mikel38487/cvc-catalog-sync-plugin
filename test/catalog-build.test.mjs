@@ -10,12 +10,16 @@ import test from 'node:test'
 import { parseReasoningLevels } from '../lib/cvc-api.js'
 import {
   buildModels,
+  capMaxTokens,
   DEFAULT_CONTEXT_WINDOW,
   DEFAULT_MAX_TOKENS,
   diffModels,
+  DSH_MIN_SWITCH_BUDGET_TOKENS,
   FULL_ROW,
   guardFailureMessage,
   isDiffEmpty,
+  keepOrCapInheritedMaxTokens,
+  MAX_TOKENS_WINDOW_SHARE,
   modelName,
   modelRatioGuard,
   planAllowlist,
@@ -128,7 +132,7 @@ test('reasoningEffortsFor сохраняет текущее значение, е
   assert.equal(reasoningEffortsFor('x', {}, undefined, null, []), false)
 })
 
-test('buildModels собирает модели по правилам установщика', () => {
+test('buildModels собирает модели по правилам установщика, кроме maxTokens', () => {
   const map = parseReasoningLevels(INSTALLER_SAMPLE)
   const { models, warnings } = buildModels(CATALOG, map, [], {})
   const ids = models.map((model) => model.id)
@@ -144,14 +148,15 @@ test('buildModels собирает модели по правилам устан
 
   const flash = models[1]
   assert.deepEqual(flash.reasoningEfforts, { off: 'none', low: 'low', high: 'high', max: 'max' })
+  assert.equal(flash.maxTokens, 262144, 'a quarter of the 1048576 window caps the advertised 393216')
 
   const haiku = models[2]
   assert.deepEqual(haiku.input, ['text'])
   assert.equal(haiku.reasoningEfforts, false)
-  assert.equal(haiku.maxTokens, 64000)
+  assert.equal(haiku.maxTokens, 50000, 'a quarter of the 200000 window caps the advertised 64000')
 })
 
-test('buildModels не даёт maxTokens превысить contextWindow', () => {
+test('buildModels ограничивает maxTokens четвертью окна', () => {
   const { models } = buildModels([{
     id: 'tiny',
     display_name: 'Tiny',
@@ -159,7 +164,7 @@ test('buildModels не даёт maxTokens превысить contextWindow', () 
     max_output_tokens: 128000,
     output_modalities: ['text'],
   }], null, [], {})
-  assert.equal(models[0].maxTokens, 8000)
+  assert.equal(models[0].maxTokens, 2000)
 })
 
 test('buildModels переносит контекст из текущей записи, если каталог молчит', () => {
@@ -335,4 +340,138 @@ test('planAllowlist различает дубли и порядок как из�
   assert.equal(planAllowlist(swapped, 'cvc', ['m-a', 'm-b']).changed, true)
   assert.deepEqual(planAllowlist(undefined, 'cvc', ['m-a']).added, ['m-a'])
   assert.deepEqual(planAllowlist([], 'cvc', ['m-a', 'm-a']).expected, [{ provider: 'cvc', model: 'm-a' }])
+})
+
+test('capMaxTokens: вывод не меньше окна превращается в четверть окна', () => {
+  // Реальный случай 05.12.2026: kimi-k3.1-pro в каталоге CVC получал
+  // maxTokens = contextWindow = 1048576, и DSH не мог переключиться на модель
+  // (MODEL_SWITCH_COMPACTION_FAILED).
+  assert.equal(MAX_TOKENS_WINDOW_SHARE, 0.25)
+  assert.equal(capMaxTokens(1048576, 1048576), 262144)
+  assert.equal(capMaxTokens(2097152, 1048576), 262144)
+  assert.equal(capMaxTokens(128000, 200000), 50000)
+  // Компактный вывод не трогается.
+  assert.equal(capMaxTokens(16384, 1048576), 16384)
+  assert.equal(capMaxTokens(64000, 1048576), 64000)
+  // Дробная четверть округляется вниз, окно в один токен не даёт ноль.
+  assert.equal(capMaxTokens(999999, 999999), 249999)
+  assert.equal(capMaxTokens(10, 1), 1)
+})
+
+test('buildModels: у модели из каталога maxTokens не превышает четверть окна', () => {
+  const { models } = buildModels([{
+    id: 'wide-output',
+    display_name: 'Vendor · Wide Output',
+    context_window: 1048576,
+    max_output_tokens: 2097152,
+    output_modalities: ['text'],
+  }], null, [], {})
+  assert.equal(models[0].contextWindow, 1048576)
+  assert.equal(models[0].maxTokens, 262144)
+  assert.ok(models[0].maxTokens < models[0].contextWindow)
+})
+
+test('buildModels ограничивает унаследованный maxTokens, только если он ломает переключение, и предупреждает', () => {
+  // До 2.0.4 плагин писал 1048576. После обновления одна синхронизация должна
+  // заменить это значение, даже если в каталоге нет max_output_tokens.
+  const existing = [{ id: 'legacy', contextWindow: 1048576, maxTokens: 1048576, input: ['text'], reasoningEfforts: false }]
+  const { models, warnings } = buildModels(
+    [{ id: 'legacy', display_name: 'Legacy', context_window: 1048576 }],
+    null,
+    existing,
+    {},
+  )
+  assert.equal(models[0].maxTokens, 262144)
+  assert.equal(warnings.length, 1)
+  assert.match(
+    warnings[0],
+    /model legacy: maxTokens 1048576 from the current entry blocks model switching in DSH \(window minus maxTokens is 0, minimum 78020\); reduced to 262144/,
+  )
+})
+
+test('buildModels не трогает ручной maxTokens, с которым DSH переключается', () => {
+  const catalog = [{ id: 'm', display_name: 'M', context_window: 200000 }]
+  const manual = maxTokens => [{ id: 'm', contextWindow: 200000, maxTokens, input: ['text'], reasoningEfforts: false }]
+  // Ручная настройка выше четверти окна, но с бюджетом на переключение: остаётся своей.
+  const tuned = buildModels(catalog, null, manual(64000), {})
+  assert.equal(tuned.models[0].maxTokens, 64000)
+  assert.deepEqual(tuned.warnings, [])
+  // На границе бюджета — тоже остаётся.
+  const atEdge = buildModels(catalog, null, manual(200000 - DSH_MIN_SWITCH_BUDGET_TOKENS), {})
+  assert.equal(atEdge.models[0].maxTokens, 121980)
+  assert.deepEqual(atEdge.warnings, [])
+  // На токен больше бюджета не хватает: урезается до четверти окна с предупреждением.
+  const over = buildModels(catalog, null, manual(121981), {})
+  assert.equal(over.models[0].maxTokens, 50000)
+  assert.equal(over.warnings.length, 1)
+  assert.match(
+    over.warnings[0],
+    /maxTokens 121981 from the current entry blocks model switching in DSH \(window minus maxTokens is 78019, minimum 78020\); reduced to 50000/,
+  )
+  // Значение из каталога ограничивается до четверти окна молча: это заявленное правило.
+  const advertised = buildModels([{ ...catalog[0], max_output_tokens: 64000 }], null, [], {})
+  assert.equal(advertised.models[0].maxTokens, 50000)
+  assert.deepEqual(advertised.warnings, [])
+})
+
+test('keepOrCapInheritedMaxTokens: граница бюджета и окно, где правка не поможет', () => {
+  assert.equal(DSH_MIN_SWITCH_BUDGET_TOKENS, 78020)
+  assert.equal(keepOrCapInheritedMaxTokens(64000, 200000), 64000)
+  assert.equal(keepOrCapInheritedMaxTokens(128000, 200000), 50000)
+  assert.equal(keepOrCapInheritedMaxTokens(1048576, 1048576), 262144)
+  // В окне 100000 четверть окна не даёт бюджета на переключение: значение остаётся.
+  assert.equal(keepOrCapInheritedMaxTokens(50000, 100000), 50000)
+  // В окне 104026 даёт.
+  assert.equal(keepOrCapInheritedMaxTokens(50000, 104026), 26006)
+})
+
+// Условия `dsh-compaction-basic` 0.2.2-rc.5 с политикой по умолчанию (README
+// пакета): бюджет W − O положителен, порог floor(min(W × 0.8, W − O − 65 536))
+// положителен, и «хвост» floor((W − O) × 0.16) меньше порога. Формула
+// воспроизведена здесь, потому что пакет живёт внутри установки DSH и в тестах
+// недоступен; сверена с настоящим resolveCompactSpec 05.12.2026.
+function dshCompactionAccepts(contextWindow, maxTokens) {
+  const budget = contextWindow - maxTokens
+  const threshold = Math.floor(Math.min(contextWindow * 0.8, budget - 65_536))
+  return budget > 0 && threshold > 0 && Math.floor(budget * 0.16) < threshold
+}
+
+test('страж: у каждой модели каталога остаётся бюджет на сжатие контекста DSH', () => {
+  const windows = [128000, 200000, 262144, 320000, 500000, 1000000, 1048576]
+  const outputs = [16384, 25000, 32768, 50000, 65536, 80000, 128000, 131072, 262144, 393216, 1048576, 2097152]
+  for (const contextWindow of windows) {
+    for (const advertised of outputs) {
+      const { models } = buildModels([{
+        id: 'm', display_name: 'M', context_window: contextWindow, max_output_tokens: advertised,
+      }], null, [], {})
+      assert.ok(
+        dshCompactionAccepts(models[0].contextWindow, models[0].maxTokens),
+        `window ${contextWindow}, advertised ${advertised} gave maxTokens ${models[0].maxTokens}`,
+      )
+    }
+  }
+  // То же для ручных значений: сохранённое проходит проверку DSH по условию
+  // сохранения, урезанное — по правилу четверти окна.
+  for (const contextWindow of windows) {
+    for (const manual of outputs) {
+      const { models } = buildModels(
+        [{ id: 'm', display_name: 'M', context_window: contextWindow }],
+        null,
+        [{ id: 'm', contextWindow, maxTokens: manual, input: ['text'], reasoningEfforts: false }],
+        {},
+      )
+      assert.ok(
+        dshCompactionAccepts(contextWindow, models[0].maxTokens),
+        `window ${contextWindow}, manual ${manual} gave maxTokens ${models[0].maxTokens}`,
+      )
+    }
+  }
+  // Та же проверка ловит прежнюю формулу: без доли окна две модели реального
+  // каталога CVC отказывали именно так.
+  assert.equal(dshCompactionAccepts(1048576, 1048576), false)
+  assert.equal(dshCompactionAccepts(200000, 128000), false)
+  // Граница применимости: при окне 104026 бюджет сжатия ещё есть,
+  // на токен меньше — уже нет.
+  assert.equal(dshCompactionAccepts(104026, Math.floor(104026 / 4)), true)
+  assert.equal(dshCompactionAccepts(104025, Math.floor(104025 / 4)), false)
 })

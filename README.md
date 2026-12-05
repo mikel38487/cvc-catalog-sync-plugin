@@ -178,9 +178,22 @@ What a run does:
    and the installer's `reasoningLevels` map.
 2. It builds `llm-pi-ai.providers.<provider>.models` by the installer's own
    rules: `name` is `display_name` after ` · `, `contextWindow` is
-   `context_window`, `maxTokens` is `min(max_output_tokens, contextWindow)`,
-   `input` gains `image` when the model accepts it, the `none` level becomes
-   `off: none`, and `gpt-image*` and models without text output are skipped.
+   `context_window`, `input` gains `image` when the model accepts it, the
+   `none` level becomes `off: none`, and `gpt-image*` and models without text
+   output are skipped. One rule deliberately differs from the installer:
+   `maxTokens` is `min(max_output_tokens, contextWindow / 4)`. DSH treats a
+   model's `maxTokens` as the default request cap and reserves it against the
+   context window when compacting, so a cap equal to the window (for example
+   a model whose advertised output is as large as its context) made every
+   mid-session switch to that model fail with `MODEL_SWITCH_COMPACTION_FAILED`.
+   With DSH's default compaction settings a model can be switched to when
+   `contextWindow − maxTokens` is at least 78 020 tokens; the quarter-window
+   cap guarantees that for windows of 104 026 tokens and larger. A manual
+   `maxTokens` inherited from the patch while the catalog is silent is kept as
+   long as DSH can still switch to the model. One that blocks switching is
+   reduced to a quarter of the window when the window is 104 026 tokens or
+   larger, and the run then reports a warning; in a smaller window no value
+   helps, so the manual one is left as is.
 3. It writes the result through `ctx.configEditor.edit()`, which preserves the
    rest of the patch file, its comments and other plugins' rows, and applies the
    change through `dsh-hmr` without restarting DSH.

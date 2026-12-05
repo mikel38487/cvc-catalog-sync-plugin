@@ -13,6 +13,52 @@ under one prefix.
 
 ## [Unreleased]
 
+## [2.0.4] - 2026-12-05
+
+### English
+
+- **Catalog:** `maxTokens` of a catalog model is now capped at a quarter of its
+  `contextWindow` (`min(max_output_tokens, contextWindow / 4)`) instead of at
+  the whole window. DSH uses a model's `maxTokens` as the default request cap
+  and reserves it against the window during context compaction, so a model
+  whose advertised output is as large as its context (such as
+  `kimi-k3.1-pro`) received `maxTokens = contextWindow` and every
+  mid-session switch to it failed with `MODEL_SWITCH_COMPACTION_FAILED`. A
+  large cap in a small window (`claude-opus-4-6`, 128000 of 200000) failed
+  the same way. With DSH's default compaction settings the cap keeps a model
+  switchable for windows of 104 026 tokens and larger. A manual `maxTokens`
+  inherited from the patch while the catalog is silent is kept as long as DSH
+  can still switch to the model. One that blocks switching is reduced to a
+  quarter of the window when the window is 104 026 tokens or larger, and the
+  run then reports a warning; in a smaller window no value helps, so the manual
+  one is left as is. The next synchronization rewrites the affected entries;
+  run `cvc_catalog` with action `plan` to see which ones change.
+- **Deviation from the CVC installer:** the official `idhw` and `idhl` scripts
+  still write `min(max_output_tokens, contextWindow)`. Entries kept through
+  `keepModels` are copied from the patch unchanged and are not capped.
+
+### Русский
+
+- **Каталог:** `maxTokens` модели из каталога ограничен четвертью её
+  `contextWindow` (`min(max_output_tokens, contextWindow / 4)`), а не всем
+  окном. DSH считает `maxTokens` модели лимитом запроса по умолчанию и
+  вычитает его из окна при сжатии контекста, поэтому модель с объявленным
+  выводом размером в её контекст (например, `kimi-k3.1-pro`) получала
+  `maxTokens = contextWindow`, и каждое переключение на неё посреди сессии
+  падало с `MODEL_SWITCH_COMPACTION_FAILED`. Модель с крупным лимитом в
+  небольшом окне (`claude-opus-4-6`, 128000 из 200000) отказывала по той же
+  причине. При настройках сжатия DSH по умолчанию ограничение оставляет модель
+  переключаемой при окне от 104 026 токенов. Ручной `maxTokens`, унаследованный
+  из патча, пока каталог молчит, остаётся своим, пока DSH может переключиться
+  на модель. Мешающий переключению урезается до четверти окна, если окно не
+  меньше 104 026 токенов, и прогон об этом предупреждает; в меньшем окне не
+  поможет ни одно значение, поэтому ручное остаётся как есть. Следующая
+  синхронизация перепишет затронутые записи; какие именно меняются, показывает
+  `cvc_catalog` с действием `plan`.
+- **Расхождение с установщиком CVC:** официальные скрипты `idhw` и `idhl`
+  по-прежнему пишут `min(max_output_tokens, contextWindow)`. Записи из
+  `keepModels` переносятся из патча как есть и не ограничиваются.
+
 ## [2.0.3] - 2026-12-03
 
 ### English
@@ -240,7 +286,8 @@ First public release.
   linearly, slash trimming no longer uses a regular expression, and the settings
   routes were narrowed to the ones the page needs.
 
-[Unreleased]: https://github.com/mikel38487/cvc-catalog-sync-plugin/compare/v2.0.3...HEAD
+[Unreleased]: https://github.com/mikel38487/cvc-catalog-sync-plugin/compare/v2.0.4...HEAD
+[2.0.4]: https://github.com/mikel38487/cvc-catalog-sync-plugin/compare/v2.0.3...v2.0.4
 [2.0.3]: https://github.com/mikel38487/cvc-catalog-sync-plugin/compare/v2.0.2...v2.0.3
 [2.0.2]: https://github.com/mikel38487/cvc-catalog-sync-plugin/releases/tag/v2.0.2
 [2.0.0]: https://github.com/mikel38487/cvc-catalog-sync-plugin/compare/v1.0.0...v2.0.0

@@ -175,7 +175,8 @@ test('правка, сделанная во время ожидания блок
         profile.models[0].maxTokens = 888
       },
     }),
-    catalog: [{ id: 'm-a', display_name: 'Model A', context_window: 1000 }],
+    // Окно 128000: четверть окна (32000) не мешает правке 888 пройти как есть.
+    catalog: [{ id: 'm-a', display_name: 'Model A', context_window: 128000 }],
   })
   mount(harness)
   const { value } = await run(harness, { action: 'apply' })

@@ -297,11 +297,19 @@ A run is `plan` or `apply`; both build the same candidate list:
    downloaded text.
 2. `lib/catalog-build.js` turns each catalog row into an `llm-pi-ai` model:
    `name` is the part of `display_name` after ` · `, `contextWindow` is
-   `context_window`, `maxTokens` is `min(max_output_tokens, contextWindow)`,
-   `input` gains `image` when the model accepts images, the `none` level becomes
-   `off: none`, and `gpt-image*` plus models without text output are skipped.
-   A field missing from the catalog falls back to the current patch entry, then
-   to a default, so a manual edit is not lost.
+   `context_window`, `input` gains `image` when the model accepts images,
+   the `none` level becomes `off: none`, and `gpt-image*` plus models without
+   text output are skipped. `maxTokens` deviates from the installer on
+   purpose: `capMaxTokens` limits it to a quarter of `contextWindow`, because
+   DSH reserves the model's `maxTokens` against the window when compacting
+   and a cap equal to the window makes switching to that model fail.
+   A field missing from the catalog falls back to the current patch entry,
+   then to a default, so a manual edit is not lost — with one exception: an
+   inherited `maxTokens` that would block model switching in DSH (window minus
+   value below 78 020 with default compaction settings) is reduced to a quarter
+   of the window when that window is 104 026 tokens or larger, and the run
+   then reports a warning; in a smaller window no value helps, so the manual
+   one is left as is.
 3. `lib/catalog-sync.js` diffs the candidate list against the current models and
    reports added / removed / changed.
 4. The shrink guard refuses an `apply` when the candidate count is below
@@ -770,11 +778,18 @@ OpenAI-совместимой базой (`…/v1`), а эндпоинт бал�
    `reasoningLevels` линейно — без возвратной регулярки на скачанном тексте.
 2. `lib/catalog-build.js` превращает каждую строку каталога в модель
    `llm-pi-ai`: `name` — часть `display_name` после ` · `, `contextWindow` —
-   `context_window`, `maxTokens` — `min(max_output_tokens, contextWindow)`,
-   `input` получает `image`, когда модель принимает картинки, уровень `none`
-   становится `off: none`, а `gpt-image*` и модели без текстового вывода
-   пропускаются. Поле, которого нет в каталоге, берётся из текущей записи патча,
-   затем из умолчания, поэтому ручная правка не теряется.
+   `context_window`, `input` получает `image`, когда модель принимает
+   картинки, уровень `none` становится `off: none`, а `gpt-image*` и модели
+   без текстового вывода пропускаются. `maxTokens` сознательно отличается от
+   установщика: `capMaxTokens` ограничивает его четвертью `contextWindow`,
+   потому что DSH вычитает `maxTokens` модели из окна при сжатии, и лимит,
+   равный окну, не даёт переключиться на эту модель. Поле, которого нет в
+   каталоге, берётся из текущей записи патча, затем из умолчания, поэтому
+   ручная правка не теряется — с одним исключением: унаследованный `maxTokens`,
+   из-за которого DSH не может переключиться на модель (окно минус значение
+   меньше 78 020 при настройках сжатия по умолчанию), урезается до четверти
+   окна, если окно не меньше 104 026 токенов, и прогон об этом предупреждает;
+   в меньшем окне не поможет ни одно значение, поэтому ручное остаётся как есть.
 3. `lib/catalog-sync.js` сравнивает список-кандидат с текущими моделями и
    сообщает добавленные, удалённые и изменённые.
 4. Guard от усыхания отклоняет `apply`, если число кандидатов ниже
