@@ -13,6 +13,30 @@ under one prefix.
 
 ## [Unreleased]
 
+## [2.0.7] - 2026-12-13
+
+### English
+
+- **Desktop HTTP hotfix:** version 2.0.6 registered `/cvc` on DSH 0.3 but called
+  `connection.admit()` again inside the route handler. Live Desktop validation
+  returned `503`: the WebServer had already authenticated the request. On DSH
+  0.3 the plugin now declares `auth: 'required'` and consumes the `PeerScope`
+  passed by WebServer as the handler's third argument, without repeating
+  admission. A missing or malformed Peer fails closed with `503`; an aborted
+  Peer returns `401`. DSH 0.2.2 keeps the previous `requestRejection()` path.
+  This supersedes the direct-admission approach in 2.0.6.
+
+### Русский
+
+- **Hotfix HTTP в Desktop:** версия 2.0.6 регистрировала `/cvc` на DSH 0.3, но
+  повторно вызывала `connection.admit()` внутри обработчика маршрута. Живая
+  проверка Desktop возвращала `503`: WebServer уже аутентифицировал запрос.
+  Теперь на DSH 0.3 плагин объявляет `auth: 'required'` и использует `PeerScope`,
+  переданный WebServer третьим аргументом обработчика, не повторяя admission.
+  Отсутствующий или некорректный Peer получает `503`, aborted Peer — `401`.
+  Для DSH 0.2.2 сохранён прежний путь `requestRejection()`. Этот подход заменяет
+  прямой вызов admission из 2.0.6.
+
 ## [2.0.6] - 2026-12-13
 
 ### English
@@ -338,7 +362,8 @@ First public release.
   linearly, slash trimming no longer uses a regular expression, and the settings
   routes were narrowed to the ones the page needs.
 
-[Unreleased]: https://github.com/mikel38487/cvc-catalog-sync-plugin/compare/v2.0.6...HEAD
+[Unreleased]: https://github.com/mikel38487/cvc-catalog-sync-plugin/compare/v2.0.7...HEAD
+[2.0.7]: https://github.com/mikel38487/cvc-catalog-sync-plugin/compare/v2.0.6...v2.0.7
 [2.0.6]: https://github.com/mikel38487/cvc-catalog-sync-plugin/compare/v2.0.5...v2.0.6
 [2.0.5]: https://github.com/mikel38487/cvc-catalog-sync-plugin/compare/v2.0.4...v2.0.5
 [2.0.4]: https://github.com/mikel38487/cvc-catalog-sync-plugin/compare/v2.0.3...v2.0.4

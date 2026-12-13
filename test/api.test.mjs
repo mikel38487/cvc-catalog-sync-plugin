@@ -139,7 +139,17 @@ function makeWebServer() {
           this.captured.writableEnded = true
         },
       }
-      await route.handler(req, res)
+      const peer = route.auth === 'required'
+        ? {
+          id: 'web-owner',
+          ctx: {},
+          principal: { kind: 'owner' },
+          signal: { aborted: false },
+          interactions: 'answer',
+          dispose: async () => {},
+        }
+        : undefined
+      await route.handler(req, res, peer)
       let json = null
       try {
         json = JSON.parse(res.captured.body)
@@ -238,12 +248,12 @@ test('GET /cvc/state отдаёт версию, конфиг, форму, пут
   assert.equal(answer.json.status.error, '')
 })
 
-test('DSH 0.3 connection.admit монтирует /cvc/state через полный apply()', async () => {
-  const checked = []
+test('DSH 0.3 WebServer Peer монтирует /cvc/state через полный apply()', async () => {
+  let admitCalls = 0
   const connection = {
-    admit(request) {
-      checked.push(request)
-      return { peer: { id: 'owner-peer' } }
+    admit() {
+      admitCalls += 1
+      return { rejection: 503 }
     },
   }
   const { webServer, harness } = boot({
@@ -254,12 +264,12 @@ test('DSH 0.3 connection.admit монтирует /cvc/state через полн
     },
   })
   try {
+    assert.equal(webServer.routes[0].auth, 'required')
     const answer = await webServer.call({ path: '/state', headers: { host: '127.0.0.1' } })
     assert.equal(answer.status, 200)
     assert.equal(answer.json.version, VERSION)
     assert.equal(answer.json.config.features.balance, true)
-    assert.equal(checked.length, 1)
-    assert.equal(checked[0].headers.host, '127.0.0.1')
+    assert.equal(admitCalls, 0, 'WebServer owns authentication')
   } finally {
     harness.dispose()
   }

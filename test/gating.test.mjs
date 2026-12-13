@@ -137,7 +137,17 @@ function makeWebServer() {
           this.captured.writableEnded = true
         },
       }
-      await route.handler(req, res)
+      const peer = route.auth === 'required'
+        ? {
+          id: 'web-owner',
+          ctx: {},
+          principal: { kind: 'owner' },
+          signal: { aborted: false },
+          interactions: 'answer',
+          dispose: async () => {},
+        }
+        : undefined
+      await route.handler(req, res, peer)
       let json = null
       try {
         json = JSON.parse(res.captured.body)

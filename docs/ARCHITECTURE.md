@@ -211,14 +211,14 @@ while the cache is fresh costs no catalog request at all.
 | wrong method on a known path | `405` with an `allow` header |
 | malformed JSON in the body | `400` |
 
-Before dispatch, DSH's `connection.admit` (0.3) or `connection.requestRejection`
-(0.2.2) checks Host, Origin and session authentication. The web UI uses its
-existing same-origin DSH session cookie. The prefix is absent without a
-compatible `connection` service; enabled agent tools remain available. The
-additional cross-site filter also runs before dispatch. `409` on `/cvc/run`
-reports a missing or changed target, a catalog guard refusal or cancellation.
-Missing credentials and network failures yield `200` with `ok: false`, in the
-same result shape as the `cvc_catalog` tool.
+Before dispatch, WebServer's `auth: 'required'` admission supplies a `PeerScope`
+on DSH 0.3, while `connection.requestRejection` performs the check on 0.2.2.
+The web UI uses its existing same-origin DSH session cookie. The prefix is absent
+without a compatible authorization contract; enabled agent tools remain
+available. The additional cross-site filter also runs before dispatch. `409` on
+`/cvc/run` reports a missing or changed target, a catalog guard refusal or
+cancellation. Missing credentials and network failures yield `200` with
+`ok: false`, in the same result shape as the `cvc_catalog` tool.
 
 Routes are registered as one prefix (`/cvc`) on `ctx.webServer.register`, and the
 plugin keeps an internal table of sub-paths. One prefix registration per plugin is
@@ -693,15 +693,15 @@ test/*.mjs                   наборы node --test
 | неверный метод на известном пути | `405` с заголовком `allow` |
 | битый JSON в теле | `400` |
 
-До вызова обработчика `connection.admit` (0.3) или
-`connection.requestRejection` (0.2.2) применяет правила DSH для Host и Origin и
-проверяет аутентификацию сессии. Веб-интерфейс использует обычный cookie сессии
-в пределах того же origin. Без совместимого `connection` префикс не
-регистрируется; включённые инструменты остаются доступны. Межсайтовые запросы
-также отбрасываются до обработчика. `409` на `/cvc/run` означает, что маршрут не
-найден или изменился, сработала защита каталога либо прогон отменён. Если нет
-ключа или произошла сетевая ошибка, маршрут отвечает `200` с `ok: false` в
-формате инструмента `cvc_catalog`.
+До вызова обработчика `auth: 'required'` на WebServer предоставляет `PeerScope`
+на DSH 0.3, а `connection.requestRejection` выполняет проверку на 0.2.2.
+Веб-интерфейс использует обычный cookie сессии в пределах того же origin. Без
+совместимого контракта авторизации префикс не регистрируется; включённые
+инструменты остаются доступны. Межсайтовые запросы также отбрасываются до
+обработчика. `409` на `/cvc/run` означает, что маршрут не найден или изменился,
+сработала защита каталога либо прогон отменён. Если нет ключа или произошла
+сетевая ошибка, маршрут отвечает `200` с `ok: false` в формате инструмента
+`cvc_catalog`.
 
 Маршруты регистрируются одним префиксом (`/cvc`) через `ctx.webServer.register`, и
 плагин держит собственную таблицу подпутей. Одна регистрация префикса на плагин
