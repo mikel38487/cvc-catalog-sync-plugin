@@ -13,20 +13,27 @@ maintainer's checklist for a DSH update; the user-facing requirements are in
 | Node.js, plugin runtime | `>=20` |
 | Node.js, building `client.js` | `>=22.18` (`tsdown`) |
 
-The development line used for the merge and for the live checks was DSH
+The DSH range is declared in `dsh.engines.dsh` of `package.json`. Current DSH
+checks that field when installing and activating the bundle; when it is present,
+DSH peer dependency ranges do not override it. Keep the lower prerelease suffix
+exact: a range written for a final release does not automatically accept its RC.
+
+The development line used for the merge and the original live checks was DSH
 `0.2.2-rc.5`: `@deepseek-ai/schemastery` 3.19.0 resolves from the installation
 directory, and a volatile field edit arrives as `loader/volatile-update` without a
-second `apply`. That covers the mechanics this plugin depends on. Every other slot
-and service listed in this document was exercised by the test suites against
-fakes of the shapes named here, not against a second DSH release.
+second `apply`. That covers the mechanics this plugin depends on. Version 2.0.5
+also checks the browser entry against DSH `0.3.0-rc.1`; the supported range is
+unchanged. Every other slot and service listed in this document was exercised by
+the test suites against fakes of the shapes named here, not against a second DSH
+release.
 
-The DSH range is declared in `dsh.engines.dsh` of `package.json`. That is the
-field the plugin market reads and shows on the plugin card. The plugin has no
-`peerDependencies` entry on a `@deepseek-ai/dsh-*` package, so the host-side
-install check — which only reads such peers — does not constrain the version. If
-you want the install to be refused on an unsupported DSH, add a peer on
-`@deepseek-ai/dsh-llm` with the same range; that is what the two old private
-plugins did.
+The browser entry accepts `apply(ctx, config)`. DSH 0.2.2 supplies the ordinary
+plugin configuration there. DSH `0.3.0-rc.1` supplies a synced-configuration
+Proxy whose string-property reads return a `SyncedConfigRef`, even for a property
+absent from the schema. Do not probe this argument for `document`, `fetch`, or
+other browser globals: read those from `globalThis`. The third `env` argument in
+`src/client/index.js` exists only for the plugin's own tests and is never supplied
+by DSH.
 
 Node 22.18 is needed only to rebuild the browser half. The published package
 contains the compiled `client.js`, so users on Node 20 never run the build, and
@@ -121,6 +128,7 @@ names the surface, what the plugin does with it, and the symptom when it changes
 
 | Plugin version | DSH range | Notes |
 | --- | --- | --- |
+| 2.0.5 | `>=0.2.2-rc.3 <0.4.0` | accepts the synced-config argument of the browser `apply`; checked on DSH 0.3.0-rc.1 |
 | 2.0.0 | `>=0.2.2-rc.3 <0.4.0` | three functions, routes under `/cvc`, grouped config |
 | 1.0.0 | `>=0.2.2-rc.3 <0.4.0` | catalog sync only, flat config, routes under `/cvc-catalog-sync` |
 
@@ -147,16 +155,24 @@ archived.
 Линия разработки, на которой шло слияние и живые проверки, — DSH `0.2.2-rc.5`:
 `@deepseek-ai/schemastery` 3.19.0 разрешается из каталога установки, а правка
 volatile-поля приходит событием `loader/volatile-update` без повторного `apply`.
-Это покрывает механику, от которой плагин зависит. Все остальные слоты и
-сервисы из этого документа проверены наборами тестов на подделках с описанными
-здесь формами, а не на втором релизе DSH.
+Это покрывает механику, от которой плагин зависит. Версия 2.0.5 дополнительно
+проверяет браузерную точку входа на DSH `0.3.0-rc.1`; поддерживаемый диапазон не
+изменился. Все остальные слоты и сервисы из этого документа проверены наборами
+тестов на подделках с описанными здесь формами, а не на втором релизе DSH.
 
-Диапазон DSH объявлен в `dsh.engines.dsh` файла `package.json`. Именно это поле
-читает маркет плагинов и показывает на карточке. Peer-зависимости на пакет
-`@deepseek-ai/dsh-*` у плагина нет, поэтому хостовая проверка установки — а она
-читает только такие peer-и — версию не ограничивает. Если нужно, чтобы установка
-на неподдерживаемом DSH отклонялась, добавьте peer на `@deepseek-ai/dsh-llm` с
-тем же диапазоном: так делали оба старых приватных плагина.
+Браузерная точка входа принимает `apply(ctx, config)`. DSH 0.2.2 передаёт туда
+обычную конфигурацию плагина. DSH `0.3.0-rc.1` передаёт Proxy синхронизируемой
+конфигурации, чтение строкового свойства которого возвращает `SyncedConfigRef`,
+даже если такого свойства нет в схеме. Не нужно искать в этом аргументе `document`,
+`fetch` или другие браузерные глобалы: их следует читать из `globalThis`. Третий
+аргумент `env` в `src/client/index.js` существует только для собственных тестов
+плагина; DSH его не передаёт.
+
+Диапазон DSH объявлен в `dsh.engines.dsh` файла `package.json`. Текущий DSH
+проверяет это поле при установке и активации бандла; если оно задано,
+peer-зависимости на пакеты DSH его не переопределяют. Суффикс prerelease в
+нижней границе нужно сохранять точно: диапазон для финального релиза не обязан
+принимать его RC.
 
 Node 22.18 нужен только для пересборки браузерной половины. Опубликованный
 пакет содержит собранный `client.js`, поэтому пользователь на Node 20 сборку не
@@ -254,6 +270,7 @@ DSH, и поэтому экспорт `inject` нельзя убирать.
 
 | Версия плагина | Диапазон DSH | Примечания |
 | --- | --- | --- |
+| 2.0.5 | `>=0.2.2-rc.3 <0.4.0` | принимает аргумент синхронизируемой конфигурации в браузерном `apply`; проверен на DSH 0.3.0-rc.1 |
 | 2.0.0 | `>=0.2.2-rc.3 <0.4.0` | три функции, маршруты под `/cvc`, группированный конфиг |
 | 1.0.0 | `>=0.2.2-rc.3 <0.4.0` | только синхронизация каталога, плоский конфиг, маршруты под `/cvc-catalog-sync` |
 

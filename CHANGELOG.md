@@ -13,6 +13,31 @@ under one prefix.
 
 ## [Unreleased]
 
+## [2.0.5] - 2026-12-13
+
+### English
+
+- **Client compatibility:** the second argument of the browser `apply` is now
+  kept separate from the test environment. DSH passes synced configuration
+  there; its current Proxy implementation returns a `SyncedConfigRef` for any
+  string property, even one absent from the schema. Version 2.0.4 mistook that
+  object for a browser `Document` and failed to synchronize the Plugins page
+  with `TypeError: documentRef.createElement is not a function`. The plugin now
+  uses the browser's actual `document` and `fetch` on both the DSH 0.2.2 and
+  0.3.0 lines. No host route, catalog rule, model limit, or setting changes.
+
+### Русский
+
+- **Совместимость клиента:** второй аргумент браузерного `apply` отделён от
+  тестового окружения. DSH передаёт в нём синхронизируемую конфигурацию; её
+  текущая Proxy-реализация возвращает `SyncedConfigRef` для любого строкового
+  свойства, даже отсутствующего в схеме. Версия 2.0.4 принимала этот объект за
+  браузерный `Document`, из-за чего синхронизация страницы «Плагины» падала с
+  `TypeError: documentRef.createElement is not a function`. Теперь плагин
+  использует настоящие `document` и `fetch` браузера в линиях DSH 0.2.2 и
+  0.3.0. Хостовые маршруты, правила каталога, лимиты моделей и настройки не
+  изменились.
+
 ## [2.0.4] - 2026-12-05
 
 ### English

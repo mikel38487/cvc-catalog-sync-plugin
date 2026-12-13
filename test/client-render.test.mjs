@@ -595,8 +595,10 @@ async function mountPlugin(options = {}) {
     innerWidth: globalThis.innerWidth,
     innerHeight: globalThis.innerHeight,
     document: globalThis.document,
+    fetch: globalThis.fetch,
   }
   globalThis.document = document
+  globalThis.fetch = fetchImpl
   globalThis.localStorage = view.localStorage
   globalThis.innerWidth = view.innerWidth
   globalThis.innerHeight = view.innerHeight
@@ -646,7 +648,15 @@ async function mountPlugin(options = {}) {
   globalThis.innerHeight = view.innerHeight
   document.defaultView = view
 
-  const result = module.apply(ctx, { document, fetch: fetchImpl })
+  // DSH 0.3.0 передаёт вторым аргументом Proxy синхронизируемой конфигурации:
+  // любое строковое свойство возвращает ConfigRef, даже если такого поля нет
+  // в схеме. Тестовое окружение поэтому передаётся отдельным третьим аргументом.
+  const syncedConfig = options.syncedConfig ?? new Proxy({}, {
+    get: (_target, property) => typeof property === 'string' ? { get: () => undefined } : undefined,
+  })
+  const result = options.legacyCall === true
+    ? module.apply(ctx, syncedConfig)
+    : module.apply(ctx, syncedConfig, { document, fetch: fetchImpl })
   await settle()
 
   const stop = () => {
@@ -659,6 +669,7 @@ async function mountPlugin(options = {}) {
     globalThis.innerWidth = previous.innerWidth
     globalThis.innerHeight = previous.innerHeight
     globalThis.document = previous.document
+    globalThis.fetch = previous.fetch
   }
   return {
     module,
@@ -699,7 +710,8 @@ function renderRegistration(env, registration, owner = {}) {
 // ------------------------------------------------------------------- тесты
 
 test('бандл регистрирует ровно нужные слоты и не занимает чужие', async () => {
-  const env = await mountPlugin()
+  // DSH 0.2.2 передаёт обычный конфиг и вызывает apply ровно с двумя аргументами.
+  const env = await mountPlugin({ syncedConfig: {}, legacyCall: true })
   const names = env.registered.map((entry) => entry.options.name).sort()
   assert.deepEqual(names, ['plugins.bundle.config', 'settings.section', 'settings.section.icon', 'sidebar.footer.action'])
   const section = findRegistration(env.registered, 'settings.section', 'cvc-catalog-sync')
@@ -712,6 +724,14 @@ test('бандл регистрирует ровно нужные слоты и 
   const balance = findRegistration(env.registered, 'sidebar.footer.action', 'cvc-balance')
   assert.equal(balance.options.order, 5)
   assert.ok(!names.includes('conversation.input.model.label'), 'model label slot is not touched')
+  env.stop()
+  env.restore()
+})
+
+test('DSH 0.3: Proxy конфигурации не подменяет браузерные document и fetch', async () => {
+  const env = await mountPlugin()
+  assert.equal(env.document.head.querySelectorAll('style').length, 1)
+  assert.equal(env.store.getState().version, '2.0.0', 'store used the injected fetch, not a ConfigRef')
   env.stop()
   env.restore()
 })

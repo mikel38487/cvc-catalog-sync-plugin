@@ -2374,12 +2374,16 @@ window.__ModuleLoader__.load({
     * Точка входа клиентской половины.
     *
     * @param {object} ctx - клиентский контекст Cordis.
-    * @param {object} [env] - подмена окружения для тестов.
+    * @param {object} [_config] - синхронизируемая конфигурация DSH 0.3; клиент
+    *   читает состояние через `/cvc/state`, поэтому этот аргумент зарезервирован.
+    * @param {object} [env] - подмена окружения для тестов, отдельный третий
+    *   аргумент: в DSH 0.3 `config.document` возвращает ConfigRef даже без поля
+    *   `document` в схеме и не может служить подменой браузерного Document.
     * @param {Document} [env.document] - документ.
     * @param {typeof fetch} [env.fetch] - `fetch`.
     * @param {object} [env.store] - готовый стор вместо созданного по умолчанию.
     */
-    function apply(ctx, env = {}) {
+    function apply(ctx, _config = {}, env = {}) {
     	const documentRef = env.document ?? globalThis.document;
     	const fetchImpl = env.fetch ?? globalThis.fetch;
     	const mounted = [];
