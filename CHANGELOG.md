@@ -13,6 +13,33 @@ under one prefix.
 
 ## [Unreleased]
 
+## [2.0.6] - 2026-12-13
+
+### English
+
+- **Host HTTP compatibility:** DSH 0.3.0 replaced
+  `connection.requestRejection()` with `connection.admit()`, which returns a
+  `PeerAdmission`. Version 2.0.5 found neither its old authorizer nor a fallback,
+  so it skipped the entire `/cvc` prefix. Host tools still worked, but browser
+  state, configuration, coefficients and balance returned `404`. The router now
+  uses `connection.admit()` with request headers, method and URL on current DSH,
+  and keeps `requestRejection()` for DSH 0.2.2. Unknown or failed admissions are
+  rejected as `503`, never treated as authenticated. No setting, catalog rule,
+  model limit, or balance-provider request changes.
+
+### Русский
+
+- **Совместимость HTTP на хосте:** в DSH 0.3.0 метод
+  `connection.requestRejection()` заменён на `connection.admit()`, возвращающий
+  `PeerAdmission`. Версия 2.0.5 не находила ни прежнего авторизатора, ни
+  совместимой замены и не регистрировала весь префикс `/cvc`. Инструменты Host
+  продолжали работать, но состояние, настройки, коэффициенты и баланс в браузере
+  получали `404`. Теперь роутер использует `connection.admit()` с заголовками,
+  методом и URL запроса на текущем DSH, а для DSH 0.2.2 сохраняет
+  `requestRejection()`. Неизвестное или ошибочное решение admission получает
+  `503` и никогда не считается аутентифицированным. Настройки, правила каталога,
+  лимиты моделей и запросы баланса к провайдеру не изменились.
+
 ## [2.0.5] - 2026-12-13
 
 ### English
@@ -311,7 +338,9 @@ First public release.
   linearly, slash trimming no longer uses a regular expression, and the settings
   routes were narrowed to the ones the page needs.
 
-[Unreleased]: https://github.com/mikel38487/cvc-catalog-sync-plugin/compare/v2.0.4...HEAD
+[Unreleased]: https://github.com/mikel38487/cvc-catalog-sync-plugin/compare/v2.0.6...HEAD
+[2.0.6]: https://github.com/mikel38487/cvc-catalog-sync-plugin/compare/v2.0.5...v2.0.6
+[2.0.5]: https://github.com/mikel38487/cvc-catalog-sync-plugin/compare/v2.0.4...v2.0.5
 [2.0.4]: https://github.com/mikel38487/cvc-catalog-sync-plugin/compare/v2.0.3...v2.0.4
 [2.0.3]: https://github.com/mikel38487/cvc-catalog-sync-plugin/compare/v2.0.2...v2.0.3
 [2.0.2]: https://github.com/mikel38487/cvc-catalog-sync-plugin/releases/tag/v2.0.2

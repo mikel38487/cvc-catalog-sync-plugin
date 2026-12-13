@@ -21,11 +21,11 @@ exact: a range written for a final release does not automatically accept its RC.
 The development line used for the merge and the original live checks was DSH
 `0.2.2-rc.5`: `@deepseek-ai/schemastery` 3.19.0 resolves from the installation
 directory, and a volatile field edit arrives as `loader/volatile-update` without a
-second `apply`. That covers the mechanics this plugin depends on. Version 2.0.5
-also checks the browser entry against DSH `0.3.0-rc.1`; the supported range is
-unchanged. Every other slot and service listed in this document was exercised by
-the test suites against fakes of the shapes named here, not against a second DSH
-release.
+second `apply`. That covers the mechanics this plugin depends on. Versions 2.0.5
+and 2.0.6 check the browser entry and host HTTP authorization against DSH
+`0.3.0-rc.1`; the supported range is unchanged. Every other slot and service
+listed in this document was exercised by the test suites against fakes of the
+shapes named here, not against a second DSH release.
 
 The browser entry accepts `apply(ctx, config)`. DSH 0.2.2 supplies the ordinary
 plugin configuration there. DSH `0.3.0-rc.1` supplies a synced-configuration
@@ -34,6 +34,14 @@ absent from the schema. Do not probe this argument for `document`, `fetch`, or
 other browser globals: read those from `globalThis`. The third `env` argument in
 `src/client/index.js` exists only for the plugin's own tests and is never supplied
 by DSH.
+
+The host HTTP router has the same split. DSH 0.2.2 authorizes requests through
+`connection.requestRejection({ headers })`; DSH 0.3.0 exposes
+`connection.admit({ headers, method, url })` and returns either `{ peer }` or
+`{ rejection }`. `lib/http.js` supports both, prefers `admit` when available, and
+fails closed with `503` for an exception or an unrecognized decision. Without
+either method it deliberately does not register `/cvc`, while host tools remain
+available.
 
 Node 22.18 is needed only to rebuild the browser half. The published package
 contains the compiled `client.js`, so users on Node 20 never run the build, and
@@ -77,7 +85,7 @@ names the surface, what the plugin does with it, and the symptom when it changes
 | Service | Used by | What it provides | If it changes |
 | --- | --- | --- | --- |
 | `ctx.webServer.register` | `lib/http.js` | route registration under `/cvc` | no HTTP routes: the settings page cannot load or save, badges and balance stay empty |
-| `ctx.connection.requestRejection` | `index.js`, `lib/http.js` | DSH authorization before dispatching any `/cvc` route | the prefix is not registered without a compatible service; enabled tools remain available |
+| `ctx.connection.admit` (DSH 0.3) / `ctx.connection.requestRejection` (DSH 0.2.2) | `lib/http.js` | DSH authorization before dispatching any `/cvc` route | the prefix is not registered without a compatible service; enabled tools remain available |
 | `ctx.configEditor` (`entries`, `configuration`, `edit`, `documentPath`) | `lib/state.js`, `lib/catalog-sync.js` | reading the patch layers and writing the plugin row, `llm-pi-ai.models`, `allowedModels` | saves and catalog applies fail; nothing is written |
 | `ctx.credentials.resolve` | `lib/providers.js` | resolving a key by name | catalog, balance and installer runs fail with a "credential is not configured" error; no key is ever read another way |
 | `ctx.settings.configure({ auto: false })` | `index.js` | keeping the plugin row out of the automatic settings form | the row may be rendered twice |
@@ -128,6 +136,7 @@ names the surface, what the plugin does with it, and the symptom when it changes
 
 | Plugin version | DSH range | Notes |
 | --- | --- | --- |
+| 2.0.6 | `>=0.2.2-rc.3 <0.4.0` | accepts `connection.admit` for HTTP authorization; retains `requestRejection`; checked on DSH 0.3.0-rc.1 |
 | 2.0.5 | `>=0.2.2-rc.3 <0.4.0` | accepts the synced-config argument of the browser `apply`; checked on DSH 0.3.0-rc.1 |
 | 2.0.0 | `>=0.2.2-rc.3 <0.4.0` | three functions, routes under `/cvc`, grouped config |
 | 1.0.0 | `>=0.2.2-rc.3 <0.4.0` | catalog sync only, flat config, routes under `/cvc-catalog-sync` |
@@ -155,10 +164,11 @@ archived.
 Линия разработки, на которой шло слияние и живые проверки, — DSH `0.2.2-rc.5`:
 `@deepseek-ai/schemastery` 3.19.0 разрешается из каталога установки, а правка
 volatile-поля приходит событием `loader/volatile-update` без повторного `apply`.
-Это покрывает механику, от которой плагин зависит. Версия 2.0.5 дополнительно
-проверяет браузерную точку входа на DSH `0.3.0-rc.1`; поддерживаемый диапазон не
-изменился. Все остальные слоты и сервисы из этого документа проверены наборами
-тестов на подделках с описанными здесь формами, а не на втором релизе DSH.
+Это покрывает механику, от которой плагин зависит. Версии 2.0.5 и 2.0.6
+дополнительно проверяют браузерную точку входа и HTTP-авторизацию на хосте на DSH
+`0.3.0-rc.1`; поддерживаемый диапазон не изменился. Все остальные слоты и сервисы
+из этого документа проверены наборами тестов на подделках с описанными здесь
+формами, а не на втором релизе DSH.
 
 Браузерная точка входа принимает `apply(ctx, config)`. DSH 0.2.2 передаёт туда
 обычную конфигурацию плагина. DSH `0.3.0-rc.1` передаёт Proxy синхронизируемой
@@ -167,6 +177,14 @@ volatile-поля приходит событием `loader/volatile-update` б�
 `fetch` или другие браузерные глобалы: их следует читать из `globalThis`. Третий
 аргумент `env` в `src/client/index.js` существует только для собственных тестов
 плагина; DSH его не передаёт.
+
+У HTTP-роутера на хосте то же разделение. DSH 0.2.2 проверяет запрос через
+`connection.requestRejection({ headers })`; DSH 0.3.0 предоставляет
+`connection.admit({ headers, method, url })` и возвращает `{ peer }` либо
+`{ rejection }`. `lib/http.js` поддерживает оба варианта, предпочитает `admit`, а
+при исключении или неизвестном решении отвечает `503`, не пропуская запрос. Если
+нет обоих методов, префикс `/cvc` намеренно не регистрируется, а инструменты Host
+остаются доступными.
 
 Диапазон DSH объявлен в `dsh.engines.dsh` файла `package.json`. Текущий DSH
 проверяет это поле при установке и активации бандла; если оно задано,
@@ -216,7 +234,7 @@ DSH, и поэтому экспорт `inject` нельзя убирать.
 | Сервис | Кем используется | Что даёт | Если изменится |
 | --- | --- | --- | --- |
 | `ctx.webServer.register` | `lib/http.js` | регистрацию маршрутов под `/cvc` | нет HTTP-маршрутов: страница настроек не загрузится и не сохранит, бейджи и баланс останутся пустыми |
-| `ctx.connection.requestRejection` | `index.js`, `lib/http.js` | штатную проверку доступа DSH до вызова любого обработчика `/cvc` | без совместимого сервиса префикс не регистрируется; включённые инструменты остаются доступны |
+| `ctx.connection.admit` (DSH 0.3) / `ctx.connection.requestRejection` (DSH 0.2.2) | `lib/http.js` | штатную проверку доступа DSH до вызова любого обработчика `/cvc` | без совместимого сервиса префикс не регистрируется; включённые инструменты остаются доступны |
 | `ctx.configEditor` (`entries`, `configuration`, `edit`, `documentPath`) | `lib/state.js`, `lib/catalog-sync.js` | чтение слоёв патча и запись строки плагина, `llm-pi-ai.models`, `allowedModels` | сохранение и применение каталога падают; ничего не записывается |
 | `ctx.credentials.resolve` | `lib/providers.js` | разрешение ключа по имени | прогоны каталога, баланса и установщика падают с ошибкой «credential is not configured»; другим способом ключ не читается никогда |
 | `ctx.settings.configure({ auto: false })` | `index.js` | не показывать строку плагина в автоматической форме настроек | строка может отрисоваться дважды |
@@ -270,6 +288,7 @@ DSH, и поэтому экспорт `inject` нельзя убирать.
 
 | Версия плагина | Диапазон DSH | Примечания |
 | --- | --- | --- |
+| 2.0.6 | `>=0.2.2-rc.3 <0.4.0` | поддерживает `connection.admit` для HTTP-авторизации и прежний `requestRejection`; проверен на DSH 0.3.0-rc.1 |
 | 2.0.5 | `>=0.2.2-rc.3 <0.4.0` | принимает аргумент синхронизируемой конфигурации в браузерном `apply`; проверен на DSH 0.3.0-rc.1 |
 | 2.0.0 | `>=0.2.2-rc.3 <0.4.0` | три функции, маршруты под `/cvc`, группированный конфиг |
 | 1.0.0 | `>=0.2.2-rc.3 <0.4.0` | только синхронизация каталога, плоский конфиг, маршруты под `/cvc-catalog-sync` |

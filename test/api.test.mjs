@@ -181,7 +181,7 @@ function makeEditor({ models = [], allowlist = [], pluginConfig = {} } = {}) {
 
 /**
  * Полный стенд: сервисы профиля, веб-сервер, инструменты, apply().
- * @param {{ editor?: ReturnType<typeof makeEditor>, raw?: Record<string, unknown>, logger?: object, connection?: { requestRejection: (request: any) => 401 | 403 | undefined } }} [options]
+ * @param {{ editor?: ReturnType<typeof makeEditor>, raw?: Record<string, unknown>, logger?: object, connection?: { requestRejection?: (request: any) => 401 | 403 | undefined, admit?: (request: any) => { peer: object } | { rejection: 401 | 403 | 503 } } }} [options]
  */
 function boot(options = {}) {
   const harness = makeCtx()
@@ -236,6 +236,33 @@ test('GET /cvc/state отдаёт версию, конфиг, форму, пут
   assert.equal(answer.json.lastRun, null)
   assert.equal(answer.json.status.running, false)
   assert.equal(answer.json.status.error, '')
+})
+
+test('DSH 0.3 connection.admit монтирует /cvc/state через полный apply()', async () => {
+  const checked = []
+  const connection = {
+    admit(request) {
+      checked.push(request)
+      return { peer: { id: 'owner-peer' } }
+    },
+  }
+  const { webServer, harness } = boot({
+    connection,
+    raw: {
+      features: { catalogSync: true, coefficients: false, balance: true },
+      catalog: { autoSync: false },
+    },
+  })
+  try {
+    const answer = await webServer.call({ path: '/state', headers: { host: '127.0.0.1' } })
+    assert.equal(answer.status, 200)
+    assert.equal(answer.json.version, VERSION)
+    assert.equal(answer.json.config.features.balance, true)
+    assert.equal(checked.length, 1)
+    assert.equal(checked[0].headers.host, '127.0.0.1')
+  } finally {
+    harness.dispose()
+  }
 })
 
 test('PUT /cvc/config валидирует, пишет и сразу применяет переключатель', async () => {

@@ -222,6 +222,66 @@ test('attach регистрирует ровно один prefix-маршрут 
   dispose()
 })
 
+test('attach поддерживает connection.admit из DSH 0.3 и сохраняет requestRejection для старых DSH', async () => {
+  const routes = []
+  const checked = []
+  const router = createRouter()
+  router.register('health', (_req, res) => sendJson(res, 200, { ok: true }))
+  const connection = {
+    admission: { rejection: 401 },
+    admit(request) {
+      checked.push(request)
+      return this.admission
+    },
+  }
+  const dispose = router.attach({ register(route) { routes.push(route); return () => {} } }, connection)
+  assert.equal(routes.length, 1, 'DSH 0.3 connection is compatible')
+  const handler = routes[0].handler
+  const headers = { host: '127.0.0.1', cookie: 'test-session' }
+
+  for (const rejection of [401, 403, 503]) {
+    connection.admission = { rejection }
+    const answer = await call({ handle: handler }, { url: '/cvc/health', headers })
+    assert.equal(answer.status, rejection)
+    assert.equal(answer.json.error, rejection === 401 ? 'unauthorized' : rejection === 403 ? 'forbidden' : 'authorization unavailable')
+  }
+  connection.admission = { peer: { id: 'owner-peer' } }
+  const allowed = await call({ handle: handler }, { method: 'GET', url: '/cvc/health?probe=1', headers })
+  assert.equal(allowed.status, 200)
+  assert.deepEqual(allowed.json, { ok: true })
+  assert.equal(checked.length, 4)
+  assert.ok(checked.every((request) => request.headers === headers))
+  assert.equal(checked.at(-1).method, 'GET')
+  assert.equal(checked.at(-1).url, '/cvc/health?probe=1')
+  dispose()
+})
+
+test('attach не пропускает запрос при ошибке или неизвестном PeerAdmission', async () => {
+  const router = createRouter()
+  let dispatched = 0
+  router.register('health', () => { dispatched += 1 })
+  let handler
+  const webServer = { register(route) { handler = route.handler; return () => {} } }
+  const decisions = [
+    () => { throw new Error('admission details') },
+    () => null,
+    () => ({}),
+    () => ({ peer: true }),
+    () => ({ peer: [] }),
+    () => ({ peer: {}, rejection: 401 }),
+    () => ({ peer: null, rejection: 401 }),
+    () => ({ rejection: 500 }),
+    () => ({ rejection: undefined }),
+  ]
+  for (const admit of decisions) {
+    router.attach(webServer, { admit })
+    const answer = await call({ handle: handler })
+    assert.equal(answer.status, 503)
+    assert.deepEqual(answer.json, { error: 'authorization unavailable' })
+  }
+  assert.equal(dispatched, 0)
+})
+
 test('attach без совместимого connection не регистрирует маршрут и снимает прежний', () => {
   let registrations = 0
   let active = false

@@ -44,13 +44,14 @@ routes on the same origin as the DSH web UI:
 - `GET /cvc/health` — a version probe.
 
 Before dispatching any `/cvc` route, the plugin checks access through DSH's
-`connection.requestRejection`. The signed-in web UI uses its existing DSH
-session cookie. A missing or invalid DSH session yields `401` for a browser
-request; forbidden access, including cross-site requests, yields `403`.
-If the authorization check fails internally, the plugin returns `503`. Without
-a compatible authorization service the prefix is not registered. The plugin
-requires `application/json` for `PUT` or `POST` (`415` otherwise) and limits
-request bodies to 64 KB.
+`connection.admit` on 0.3 or `connection.requestRejection` on 0.2.2. The
+signed-in web UI uses its existing DSH session cookie. A missing or invalid DSH
+session yields `401` for a browser request; forbidden access, including
+cross-site requests, yields `403`. If the authorization check fails internally
+or returns an unknown decision, the plugin returns `503`. Without a compatible
+authorization service the prefix is not registered. The plugin requires
+`application/json` for `PUT` or `POST` (`415` otherwise) and limits request
+bodies to 64 KB.
 
 ## The API key
 
@@ -215,12 +216,13 @@ protection, pinned actions, and provenance on npm releases.
 - `GET /cvc/health` — проверка версии.
 
 Перед обработкой любого маршрута `/cvc` плагин проверяет доступ через
-`connection.requestRejection` DSH. Веб-интерфейс использует обычный cookie
-сессии DSH. Без действующей сессии запрос браузера получает `401`; при запрете
-доступа, в том числе для межсайтового запроса, — `403`. Если сама проверка
-не сработала, плагин отвечает `503`. Без совместимого сервиса авторизации
-префикс не регистрируется. Для `PUT` и `POST` обязателен `application/json`
-(иначе `415`); размер тела ограничен 64 КБ.
+`connection.admit` на DSH 0.3 или `connection.requestRejection` на 0.2.2.
+Веб-интерфейс использует обычный cookie сессии DSH. Без действующей сессии
+запрос браузера получает `401`; при запрете доступа, в том числе для
+межсайтового запроса, — `403`. Если сама проверка не сработала или вернула
+неизвестное решение, плагин отвечает `503`. Без совместимого сервиса
+авторизации префикс не регистрируется. Для `PUT` и `POST` обязателен
+`application/json` (иначе `415`); размер тела ограничен 64 КБ.
 
 ## Ключ
 
