@@ -108,6 +108,170 @@ function joinList(list) {
 }
 
 /**
+ * Имя хоста адреса: подпись кнопки переключения домена.
+ *
+ * Нечитаемый адрес показывается как есть — кнопка обязана существовать и для
+ * значения, которое хост отдал не URL, иначе домен нельзя переключить.
+ *
+ * @param {unknown} value - базовый адрес.
+ * @returns {string} hostname или исходная строка.
+ */
+export function hostnameOf(value) {
+  const text = typeof value === 'string' ? value.trim() : ''
+  if (text.length === 0) return ''
+  try {
+    const host = new URL(text).hostname
+    return host.length > 0 ? host : text
+  } catch {
+    return text
+  }
+}
+
+/**
+ * Совпадают ли два базовых адреса.
+ *
+ * Хвостовой слэш и регистр не различают домены: кнопка шлёт адрес из списка
+ * `providers.endpoints`, а маршрут хранит его в том виде, в каком его записали.
+ *
+ * @param {unknown} left
+ * @param {unknown} right
+ * @returns {boolean}
+ */
+export function sameBaseURL(left, right) {
+  const normalize = (value) => String(value ?? '').trim().toLowerCase().replace(/\/+$/, '')
+  const one = normalize(left)
+  return one.length > 0 && one === normalize(right)
+}
+
+/**
+ * Блок переключения домена CheapVibeCode.
+ *
+ * Одна кнопка на каждый адрес из `providers.endpoints`: подпись — hostname,
+ * подсказка — полный URL, текущий домен отмечен `aria-pressed` и выключен.
+ * Клик сразу пишет `baseURL` маршрута в профильный патч; кнопки «Сохранить»
+ * здесь нет, потому что это аварийный переключатель, а не настройка.
+ *
+ * @param {object} props
+ * @param {(key: string) => string} props.t - перевод по ключу словаря.
+ * @param {object | null} props.endpoint - блок `endpoint` из состояния.
+ * @param {boolean} props.busy - идёт ли переключение.
+ * @param {boolean} props.disabled - запретить клики (идёт другая операция).
+ * @param {(baseURL: string) => void} props.onSwitch - переключить домен.
+ */
+export function EndpointBlock({ t, endpoint, busy, disabled, onSwitch }) {
+  const endpoints = Array.isArray(endpoint?.endpoints) ? endpoint.endpoints : []
+  const current = typeof endpoint?.currentBaseURL === 'string' ? endpoint.currentBaseURL : ''
+  return h('div', {
+    className: 'cvc2-group',
+    'data-group': 'endpoint',
+    'data-cvc': 'endpoint',
+    'data-busy': busy === true,
+  },
+  h('h3', null, t('endpointTitle')),
+  h('p', { className: 'cvc2-features-note' }, t('endpointNote')),
+  h('div', { className: 'cvc2-line cvc2-muted', 'data-cvc': 'endpoint-current' },
+    h('b', null, t('endpointRoute')),
+    ' ',
+    h('span', { className: 'cvc2-mono' }, current.length > 0 ? current : t('endpointUnknown'))),
+  endpoints.length === 0
+    ? h('div', { className: 'cvc2-muted', 'data-cvc': 'endpoint-none' }, t('endpointNone'))
+    : h('div', { className: 'cvc2-actions cvc2-endpoints', 'data-cvc': 'endpoint-list' },
+      endpoints.map((url) => {
+        const active = sameBaseURL(url, current)
+        return h('button', {
+          type: 'button',
+          className: 'cvc2-btn cvc2-endpoint',
+          key: url,
+          title: url,
+          'data-cvc': 'endpoint-button',
+          'data-endpoint': url,
+          'data-active': active,
+          'aria-pressed': active,
+          disabled: disabled === true || active,
+          onClick: () => onSwitch(url),
+        },
+        hostnameOf(url),
+        active ? h('span', { className: 'cvc2-muted' }, ` · ${t('endpointCurrent')}`) : null)
+      })))
+}
+
+/** Одна строка блока «Последние запросы». */
+function requestLine(key, label, value, tone) {
+  return h('div', { className: tone === 'error' ? 'cvc2-line cvc2-error' : 'cvc2-line', key },
+    h('b', null, label),
+    h('span', { className: 'cvc2-mono' }, ` ${value}`))
+}
+
+/**
+ * Домены последних запросов: каталог, баланс и перехваченные запросы к модели.
+ *
+ * Все три источника независимы, и любого из них может не быть — тогда строка
+ * показывает «нет данных», а не сконфигурированный адрес. Показывать настроенный
+ * домен как сработавший нельзя: именно его падение и привело к фолбэку.
+ *
+ * @param {object} props
+ * @param {(key: string) => string} props.t - перевод по ключу словаря.
+ * @param {object} props.state - состояние стора.
+ */
+export function LastRequestsBlock({ t, state }) {
+  const source = state !== null && typeof state === 'object' ? state : {}
+  const lastRun = source.lastRun !== null && typeof source.lastRun === 'object' ? source.lastRun : null
+  const retries = Number.isFinite(source.endpoint?.retries) ? source.endpoint.retries : 0
+  const budget = retries + 1
+  const lines = []
+
+  // Каталог и модели: домен приходит из отчёта последнего прогона.
+  const catalogDomain = typeof lastRun?.endpointDomain === 'string' ? lastRun.endpointDomain : ''
+  const catalogAttempts = Number.isInteger(lastRun?.endpointAttempts) ? lastRun.endpointAttempts : 0
+  const catalogNote = [
+    lastRun?.endpointFallback === true ? t('fallbackLabel') : '',
+    catalogAttempts > 1 ? `${t('attemptsLabel')} ${catalogAttempts}/${budget}` : '',
+  ].filter(Boolean).join(', ')
+  lines.push(requestLine('models', t('lastModels'), catalogDomain.length > 0
+    ? `${catalogDomain}${catalogNote.length > 0 ? ` (${catalogNote})` : ''}`
+    : t('noData')))
+
+  // Баланс: по строке на провайдера из последнего снятого снапшота.
+  const balanceRows = Array.isArray(source.lastBalance?.providers) ? source.lastBalance.providers : []
+  if (balanceRows.length === 0) {
+    lines.push(requestLine('balance', t('lastBalance'), t('noData')))
+  } else {
+    balanceRows.forEach((row, index) => {
+      const name = row?.displayName || row?.provider || '—'
+      const used = typeof row?.usedDomain === 'string' && row.usedDomain.length > 0 ? row.usedDomain : ''
+      const value = used.length > 0
+        ? `${used}${row?.fallback === true ? ` (${t('fallbackLabel')})` : ''}`
+        : row?.balanceError ? String(row.balanceError) : t('noData')
+      lines.push(requestLine(
+        `balance-${index}`,
+        `${t('lastBalance')}: ${name}`,
+        value,
+        used.length === 0 && row?.balanceError ? 'error' : '',
+      ))
+    })
+  }
+
+  // Перехваченные запросы к модели: последний отчёт экспериментальной обёртки.
+  const model = source.lastModelRequest
+  if (model === null || model === undefined) {
+    lines.push(requestLine('model', t('lastModelRequest'), t('noData')))
+  } else {
+    const tried = Array.isArray(model.attempts) ? model.attempts.length : 0
+    const used = typeof model.usedDomain === 'string' ? model.usedDomain : ''
+    const value = model.ok === true
+      ? `${used.length > 0 ? used : t('noData')}`
+        + `${model.fallback === true ? ` (${t('fallbackLabel')}, ${t('attemptsLabel')} ${tried})` : ''}`
+      : `${typeof model.error === 'string' && model.error.length > 0 ? model.error : t('runError')}`
+        + `${tried > 0 ? ` (${t('attemptsLabel')} ${tried})` : ''}`
+    lines.push(requestLine('model', t('lastModelRequest'), value, model.ok === true ? '' : 'error'))
+  }
+
+  return h('div', { className: 'cvc2-status', 'data-cvc': 'last-requests' },
+    h('h3', null, t('lastRequests')),
+    ...lines)
+}
+
+/**
  * Итог последнего прогона.
  *
  * Поля проверяются по одному: ответ мог прийти от прежней версии хоста или
@@ -298,6 +462,23 @@ export function SettingsPage({ t, store, embedded = false }) {
     setNote({ kind: 'warn', text: t('resetDone') })
   }, [t])
 
+  // Переключение домена пишет профильный патч сразу, минуя черновик формы:
+  // это аварийное действие, и оно не должно зависеть от несохранённых правок.
+  const onEndpoint = React.useCallback(async (baseURL) => {
+    setBusy('endpoint')
+    setNote(null)
+    try {
+      await store.setEndpoint(baseURL)
+      const next = store.getState()
+      setSnapshot(next)
+      setNote({ kind: 'ok', text: `${t('endpointSwitched')} ${hostnameOf(baseURL)}` })
+    } catch (error) {
+      setNote({ kind: 'error', text: `${t('errEndpoint')}: ${messageOf(error)}` })
+    } finally {
+      setBusy('')
+    }
+  }, [store, t])
+
   if (snapshot.config === null) {
     return h('div', { className: 'cvc2-page', 'data-cvc': 'page' },
       h(embedded ? 'h3' : 'h2', { className: embedded ? 'cvc2-embedded-title' : undefined }, t('title')),
@@ -340,9 +521,20 @@ export function SettingsPage({ t, store, embedded = false }) {
         })))),
     ),
 
+    h(EndpointBlock, {
+      t,
+      endpoint: snapshot.endpoint,
+      busy: busy === 'endpoint',
+      disabled,
+      onSwitch: onEndpoint,
+      key: 'endpoint',
+    }),
+
     ...groups,
 
     h(StatusBlock, { t, value: status, key: 'status' }),
+
+    h(LastRequestsBlock, { t, state: snapshot, key: 'last-requests' }),
 
     h('div', { className: 'cvc2-actions', 'data-cvc': 'actions', key: 'actions' },
       h('button', {

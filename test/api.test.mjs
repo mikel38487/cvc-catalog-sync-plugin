@@ -10,7 +10,7 @@
  */
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
-import test from 'node:test'
+import test, { afterEach } from 'node:test'
 
 import { apply, SELF_ROW_ID, VERSION } from '../index.js'
 import { Config } from '../lib/config.js'
@@ -18,6 +18,24 @@ import { reconcileConfig } from './helpers/volatile.mjs'
 
 const INSTALLER = 'const reasoningLevels = {"m-a":["low","high"],"m-b":["none","high"]};'
 const SECRET = 'secret-test-key'
+
+/**
+ * Живые стенды.
+ *
+ * Часть тестов не вызывает `harness.dispose()`, а `apply()` теперь ставит обёртку
+ * на `globalThis.fetch` при включённом `providers.modelFallback` (умолчание).
+ * Без снятия она осталась бы на глобальном объекте до конца файла и перехватывала
+ * бы чужие запросы, поэтому каждый стенд снимается после теста. Повторный
+ * `dispose()` безопасен: список эффектов к тому моменту уже пуст.
+ */
+const liveHarnesses = new Set()
+
+afterEach(() => {
+  for (const harness of [...liveHarnesses]) {
+    liveHarnesses.delete(harness)
+    harness.dispose()
+  }
+})
 
 const CATALOG = [
   { id: 'm-a', display_name: 'Vendor · Model A', context_window: 1000, max_output_tokens: 100, supports_vision: true, supports_reasoning: true, output_modalities: ['text'] },
@@ -227,6 +245,7 @@ function boot(options = {}) {
     if (entry === bundle.row) reconcileConfig(active, entry.options.config, harness.emit)
   }
   apply(harness.ctx, active)
+  liveHarnesses.add(harness)
   return { harness, webServer, tools, ...bundle }
 }
 
@@ -785,6 +804,251 @@ test('обычный и принудительный apply пишут один �
   } finally {
     levelsReply.resolve(INSTALLER)
     harness.dispose()
+    net.restore()
+  }
+})
+
+// ------------------------------------------------------- фолбэк по доменам CVC
+
+/** Ошибка подключения, какую undici отдаёт на таймаут соединения. */
+function connectTimeout() {
+  const cause = new Error('Connect Timeout Error (attempted address: ru.cheapvibecode.ru:443) (UND_ERR_CONNECT_TIMEOUT)')
+  cause.code = 'UND_ERR_CONNECT_TIMEOUT'
+  const error = new TypeError('fetch failed')
+  error.name = 'TimeoutError'
+  error.cause = cause
+  return error
+}
+
+test('ru-домен не ответил — каталог читается с запасного домена, отчёт в ответе', async () => {
+  const net = installFetch({
+    readCatalog(url) {
+      if (url.startsWith('https://ru.cheapvibecode.ru')) throw connectTimeout()
+      return CATALOG
+    },
+  })
+  const bundle = makeEditor({ models: [model('old')] })
+  const { harness, webServer } = boot({ editor: bundle, raw: routeConfig('cheapvibecode') })
+  try {
+    const result = await runCatalog(webServer, 'plan')
+    assert.equal(result.status, 200)
+    assert.equal(result.json.ok, true, result.json.error)
+    assert.equal(result.json.endpointDomain, 'cheapvibecode.ru')
+    assert.equal(result.json.endpointFallback, true)
+    assert.equal(result.json.endpointAttempts, 2)
+    assert.deepEqual(readingUrls(net), [
+      'https://ru.cheapvibecode.ru/v1/models',
+      'https://cheapvibecode.ru/v1/models',
+    ], 'второй запрос ушёл на запасной домен')
+    assert.deepEqual([...result.json.added].sort(), ['m-a', 'm-b'])
+  } finally {
+    harness.dispose()
+    net.restore()
+  }
+})
+
+test('оба домена легли — ошибка прогона несёт число попыток', async () => {
+  const net = installFetch({ readCatalog: () => { throw connectTimeout() } })
+  const bundle = makeEditor({ models: [model('old')] })
+  const { harness, webServer } = boot({
+    editor: bundle,
+    raw: { ...routeConfig('cheapvibecode'), providers: { retries: 1 } },
+  })
+  try {
+    const result = await runCatalog(webServer, 'plan')
+    assert.equal(result.json.ok, false)
+    assert.match(result.json.error, /timed out/, 'текст ошибки последней попытки')
+    assert.equal(result.json.endpointAttempts, 2, 'бюджет — 1 + retries')
+    assert.equal(result.json.endpointDomain, '')
+    assert.equal(result.json.endpointFallback, false)
+    assert.deepEqual(readingUrls(net), [
+      'https://ru.cheapvibecode.ru/v1/models',
+      'https://cheapvibecode.ru/v1/models',
+    ])
+  } finally {
+    harness.dispose()
+    net.restore()
+  }
+})
+
+test('403 не повторяется на запасном домене: ключ не годится нигде', async () => {
+  const net = installFetch()
+  const original = globalThis.fetch
+  globalThis.fetch = async (url, init) => {
+    net.calls.push({ url: String(url), init })
+    if (String(url).endsWith('/models')) {
+      return { ok: false, status: 403, json: async () => ({ error: { message: 'denied' } }), text: async () => 'denied' }
+    }
+    return { ok: true, status: 200, json: async () => ({}), text: async () => INSTALLER }
+  }
+  const bundle = makeEditor({ models: [model('old')] })
+  const { harness, webServer } = boot({ editor: bundle, raw: routeConfig('cheapvibecode') })
+  try {
+    const result = await runCatalog(webServer, 'plan')
+    assert.equal(result.json.ok, false)
+    assert.match(result.json.error, /HTTP 403/)
+    assert.equal(result.json.endpointAttempts, 1, 'отказ авторизации не повторяется')
+    assert.equal(result.json.endpointDomain, '')
+    assert.equal(readingUrls(net).length, 1, 'запасной домен не дёргался')
+  } finally {
+    harness.dispose()
+    globalThis.fetch = original
+    net.restore()
+  }
+})
+
+test('POST /cvc/endpoint переключает домен маршрута и сбрасывает кэш каталога', async () => {
+  const net = installFetch()
+  const bundle = makeEditor({ models: [model('old')] })
+  const { harness, webServer } = boot({ editor: bundle, raw: routeConfig('cheapvibecode') })
+  try {
+    const before = await webServer.call({ path: '/state' })
+    assert.equal(before.json.endpoint.currentBaseURL, 'https://ru.cheapvibecode.ru/v1')
+    assert.deepEqual(before.json.endpoint.endpoints, ['https://ru.cheapvibecode.ru/v1', 'https://cheapvibecode.ru/v1'])
+    assert.equal(before.json.endpoint.retries, 5)
+    assert.equal(before.json.lastBalance, null)
+    assert.equal(before.json.lastModelRequest, null)
+
+    const switched = await webServer.call({
+      method: 'POST',
+      path: '/endpoint',
+      headers: json,
+      body: { baseURL: 'https://cheapvibecode.ru/v1' },
+    })
+    assert.equal(switched.status, 200, JSON.stringify(switched.json))
+    assert.equal(switched.json.endpoint.currentBaseURL, 'https://cheapvibecode.ru/v1')
+    assert.equal(bundle.llm.options.config.providers.cheapvibecode.baseURL, 'https://cheapvibecode.ru/v1')
+    assert.deepEqual(bundle.llm.options.config.providers.cheapvibecode.models, [model('old')], 'модели маршрута целы')
+
+    // Кэш сброшен: следующий прогон идёт на новый домен.
+    net.calls.length = 0
+    const result = await runCatalog(webServer, 'plan')
+    assert.equal(result.json.ok, true, result.json.error)
+    assert.deepEqual(readingUrls(net), ['https://cheapvibecode.ru/v1/models'])
+    assert.equal(result.json.endpointDomain, 'cheapvibecode.ru')
+    assert.equal(result.json.endpointFallback, false, 'адрес маршрута и есть первый кандидат')
+
+    const refused = await webServer.call({
+      method: 'POST', path: '/endpoint', headers: json, body: { baseURL: 'https://evil.example/v1' },
+    })
+    assert.equal(refused.status, 400)
+    assert.equal(bundle.llm.options.config.providers.cheapvibecode.baseURL, 'https://cheapvibecode.ru/v1')
+  } finally {
+    harness.dispose()
+    net.restore()
+  }
+})
+
+test('переключатель modelFallback ставит и снимает обёртку fetch без перезапуска', async () => {
+  const net = installFetch()
+  const bootFetch = globalThis.fetch
+  const { harness, webServer } = boot({ raw: { ...routeConfig('cheapvibecode'), providers: { modelFallback: true } } })
+  try {
+    assert.notEqual(globalThis.fetch, bootFetch, 'обёртка поставлена при включённом флаге')
+
+    // Каталог по-прежнему читается: обёртка пропускает не-inference запросы.
+    const result = await runCatalog(webServer, 'plan')
+    assert.equal(result.json.ok, true, result.json.error)
+    assert.deepEqual(readingUrls(net), ['https://ru.cheapvibecode.ru/v1/models'])
+
+    const state = await webServer.call({ path: '/state' })
+    assert.equal(state.json.config.providers.modelFallback, true)
+
+    // Выключение флага снимает обёртку без перезапуска плагина.
+    await webServer.call({
+      method: 'PUT',
+      path: '/config',
+      headers: json,
+      body: {
+        config: {
+          ...state.json.config,
+          providers: { ...state.json.config.providers, modelFallback: false },
+        },
+      },
+    })
+    assert.equal(globalThis.fetch, bootFetch, 'обёртка снята после выключения флага')
+  } finally {
+    harness.dispose()
+    assert.equal(globalThis.fetch, bootFetch, 'остановка плагина снимает обёртку')
+    net.restore()
+  }
+})
+
+test('выключенный modelFallback не ставит обёртку вовсе', async () => {
+  const net = installFetch()
+  const bootFetch = globalThis.fetch
+  const { harness, webServer } = boot({ raw: { ...routeConfig('cheapvibecode'), providers: { modelFallback: false } } })
+  try {
+    assert.equal(globalThis.fetch, bootFetch, 'обёртки нет')
+    const state = await webServer.call({ path: '/state' })
+    assert.equal(state.json.lastModelRequest, null)
+  } finally {
+    harness.dispose()
+    net.restore()
+  }
+})
+
+test('GET /cvc/state отдаёт lastBalance и lastModelRequest после реальных запросов', async () => {
+  const net = installFetch()
+  const original = globalThis.fetch
+  const modelCalls = []
+  globalThis.fetch = async (url, init) => {
+    const href = String(url)
+    net.calls.push({ url: href, init })
+    if (href.endsWith('/models')) return { ok: true, status: 200, json: async () => ({ data: CATALOG }), text: async () => '' }
+    if (href.endsWith('/balance')) return { ok: true, status: 200, json: async () => ({ token_balance: 512 }), text: async () => '' }
+    if (href.endsWith('/chat/completions')) {
+      modelCalls.push(href)
+      if (href.startsWith('https://ru.cheapvibecode.ru')) throw connectTimeout()
+      return { ok: true, status: 200, json: async () => ({}), text: async () => '' }
+    }
+    return { ok: true, status: 200, json: async () => ({}), text: async () => INSTALLER }
+  }
+  const { harness, webServer } = boot({
+    raw: {
+      features: { catalogSync: true, coefficients: false, balance: true },
+      catalog: { autoSync: false },
+      providers: { modelFallback: true },
+    },
+  })
+  try {
+    const empty = await webServer.call({ path: '/state' })
+    assert.equal(empty.json.lastBalance, null, 'до замера данных нет')
+    assert.equal(empty.json.lastModelRequest, null)
+
+    const balance = await webServer.call({ path: '/balance' })
+    assert.equal(balance.status, 200)
+    assert.equal(balance.json.providers[0].balanceUnits, 512)
+    assert.equal(balance.json.providers[0].usedDomain, 'ru.cheapvibecode.ru')
+
+    // Запрос к модели: ru-домен не отвечает, обёртка уходит на запасной.
+    const answer = await globalThis.fetch('https://ru.cheapvibecode.ru/v1/chat/completions', {
+      method: 'POST',
+      body: JSON.stringify({ model: 'm-a' }),
+      headers: { authorization: `Bearer ${SECRET}` },
+    })
+    assert.equal(answer.status, 200)
+    assert.deepEqual(modelCalls, [
+      'https://ru.cheapvibecode.ru/v1/chat/completions',
+      'https://cheapvibecode.ru/v1/chat/completions',
+    ])
+
+    const after = await webServer.call({ path: '/state' })
+    assert.equal(after.json.lastBalance.providers[0].usedDomain, 'ru.cheapvibecode.ru')
+    assert.equal(after.json.lastBalance.providers[0].balanceUnits, 512)
+    assert.deepEqual(Object.keys(after.json.lastBalance.providers[0]).sort(), [
+      'attempts', 'balanceError', 'balanceUnits', 'displayName', 'fallback', 'provider', 'usedDomain',
+    ])
+    const model = after.json.lastModelRequest
+    assert.equal(model.ok, true)
+    assert.equal(model.configuredDomain, 'ru.cheapvibecode.ru')
+    assert.equal(model.usedDomain, 'cheapvibecode.ru')
+    assert.equal(model.fallback, true)
+    assert.equal(model.attempts.length, 2)
+    assert.equal(JSON.stringify(after.json).includes(SECRET), false, 'ключа в состоянии нет')
+  } finally {
+    harness.dispose()
+    globalThis.fetch = original
     net.restore()
   }
 })

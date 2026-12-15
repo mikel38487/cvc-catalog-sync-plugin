@@ -58,6 +58,10 @@ export const CSS = `
 .cvc2-page .cvc2-ok { color: var(--dsw-alias-state-success-primary); }
 .cvc2-page .cvc2-muted { color: var(--dsw-alias-label-secondary); }
 .cvc2-page .cvc2-features-note { margin: 2px 0 8px; color: var(--dsw-alias-label-secondary); font-size: 12px; }
+.cvc2-page .cvc2-endpoints { margin: 8px 0 4px; }
+.cvc2-page .cvc2-endpoint { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 12px; }
+.cvc2-page .cvc2-endpoint[data-active="true"] { background: var(--dsw-alias-button-primary-fill); border-color: var(--dsw-alias-button-primary-fill); color: var(--dsw-alias-label-primary-inverted); opacity: 1; }
+.cvc2-page .cvc2-endpoint[data-active="true"] .cvc2-muted { color: var(--dsw-alias-label-primary-inverted); opacity: .8; }
 @media (max-width: 560px) { .cvc2-page .cvc2-field { grid-template-columns: 1fr; } }
 
 .cvc2-badge {
@@ -90,6 +94,7 @@ export const CSS = `
 .cvc2-bal-card { border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; padding: 8px; margin-bottom: 8px; }
 .cvc2-bal-row { display: flex; justify-content: space-between; gap: 8px; padding: 2px 0; }
 .cvc2-bal-big { font-size: 19px; font-weight: 650; }
+.cvc2-bal-domain { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 11px; text-align: right; }
 .cvc2-bal-bad { color: var(--dsw-alias-state-error-primary); }
 .cvc2-bal-msg { padding: 6px 8px; border-radius: 6px; background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--dsw-alias-border-l1); margin-top: 6px; }
 .cvc2-bal-refresh, .cvc2-bal-reset { background: transparent; border: 1px solid var(--dsw-alias-border-l1); border-radius: 5px; color: inherit; cursor: pointer; font: inherit; padding: 3px 8px; }

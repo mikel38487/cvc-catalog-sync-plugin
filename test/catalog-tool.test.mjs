@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { register, TOOL_NAME, tool } from '../lib/catalog-sync.js'
+import { register, TOOL_NAME, TOOL_TIMEOUT_MS, tool } from '../lib/catalog-sync.js'
 import { CATALOG, makeEditor, makeHarness, model } from './helpers/catalog-sync.mjs'
 
 /**
@@ -38,9 +38,14 @@ test('описание инструмента: имя, параметры и в�
   assert.deepEqual(spec.output.schema.required, [
     'action', 'ok', 'at', 'provider', 'catalogModels', 'currentModels', 'nextModels',
     'levelsSource', 'applied', 'added', 'removed', 'changed', 'warnings', 'allowlist', 'error',
+    'endpointDomain', 'endpointAttempts', 'endpointFallback',
   ])
+  assert.equal(spec.output.schema.properties.endpointDomain.type, 'string')
+  assert.equal(spec.output.schema.properties.endpointAttempts.type, 'integer')
+  assert.equal(spec.output.schema.properties.endpointFallback.type, 'boolean')
   assert.equal(spec.output.schema.additionalProperties, false)
-  assert.equal(spec.timeoutMs, 90000)
+  assert.equal(spec.timeoutMs, TOOL_TIMEOUT_MS)
+  assert.equal(spec.timeoutMs, 600000, 'покрывает худший случай фолбэка: каталог 120 с + уровни 180 с')
   assert.equal(typeof spec.execute, 'function')
 })
 

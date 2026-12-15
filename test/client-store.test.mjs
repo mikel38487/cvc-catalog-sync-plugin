@@ -10,7 +10,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-const { createApi, createStore, applyState, applySaved, initialState, readRoute } = await import(
+const { createApi, createStore, applyState, applySaved, initialState, readEndpoint, readLastBalance, readRoute } = await import(
   new URL('../src/client/store.js', import.meta.url).href
 )
 const {
@@ -52,6 +52,7 @@ const {
   loadPos,
   savePos,
 } = await import(new URL('../src/client/panel-pos.js', import.meta.url).href)
+const { DICTIONARIES } = await import(new URL('../src/client/i18n.js', import.meta.url).href)
 
 /** Поддельный `fetch`: запоминает вызовы и отдаёт заранее заданные ответы. */
 function makeFetch(responses) {
@@ -79,7 +80,16 @@ function makeFetch(responses) {
 function configFixture() {
   return {
     features: { catalogSync: true, coefficients: true, balance: true },
-    providers: { match: ['cheapvibecode.ru'], entryId: 'llm-pi-ai', apiKeyEnv: 'CVC_DEEPSEEK_API_KEY', baseURL: 'https://ru.cheapvibecode.ru/v1', timeoutMs: 20000 },
+    providers: {
+      match: ['cheapvibecode.ru'],
+      entryId: 'llm-pi-ai',
+      apiKeyEnv: 'CVC_DEEPSEEK_API_KEY',
+      baseURL: 'https://ru.cheapvibecode.ru/v1',
+      endpoints: ['https://ru.cheapvibecode.ru/v1', 'https://cheapvibecode.ru/v1'],
+      retries: 5,
+      modelFallback: true,
+      timeoutMs: 20000,
+    },
     catalog: { provider: 'cheapvibecode', autoSync: true, intervalHours: 24, startupDelayMs: 5000, minModelRatio: 0.8, keepModels: [], installerUrls: ['https://ru.cheapvibecode.ru/idhw'], syncAllowlist: true, allowlistEntryId: 'subagent-model-selection-settings', levelsCacheMinutes: 360 },
     coefficients: { refreshMinutes: 10, showFast: true },
     balance: { refreshSeconds: 0, showDelta: true },
@@ -203,6 +213,210 @@ test('applySaved без конфига оставляет прежний', () =>
   const previous = { ...initialState(), config: configFixture() }
   const state = applySaved({ ok: true }, previous)
   assert.deepEqual(state.config, previous.config)
+})
+
+test('initialState держит null для домена и последних запросов', () => {
+  const state = initialState()
+  assert.equal(state.endpoint, null)
+  assert.equal(state.lastBalance, null)
+  assert.equal(state.lastModelRequest, null)
+})
+
+test('applyState разбирает endpoint, lastBalance и lastModelRequest', () => {
+  const endpoint = { provider: 'cheapvibecode', currentBaseURL: 'https://cheapvibecode.ru/v1', endpoints: ['https://ru.cheapvibecode.ru/v1', 'https://cheapvibecode.ru/v1'], retries: 5 }
+  const lastModelRequest = { at: 'T', configuredDomain: 'ru.cheapvibecode.ru', usedDomain: 'cheapvibecode.ru', fallback: true, ok: true, attempts: [] }
+  const state = applyState({
+    config: configFixture(),
+    endpoint,
+    lastBalance: {
+      fetchedAt: 'T',
+      providers: [{
+        provider: 'cheapvibecode',
+        displayName: 'CheapVibeCode',
+        baseURL: 'https://ru.cheapvibecode.ru',
+        apiKeyEnv: 'A',
+        keySet: true,
+        usedBaseURL: 'https://cheapvibecode.ru',
+        usedDomain: 'cheapvibecode.ru',
+        fallback: true,
+        attempts: 2,
+        attemptDomains: ['ru.cheapvibecode.ru', 'cheapvibecode.ru'],
+        balanceUnits: 1,
+        spentSinceLast: null,
+        balanceError: '',
+      }],
+    },
+    lastModelRequest,
+  })
+  assert.deepEqual(state.endpoint, endpoint)
+  assert.deepEqual(state.lastBalance, {
+    fetchedAt: 'T',
+    providers: [{
+      provider: 'cheapvibecode',
+      displayName: 'CheapVibeCode',
+      usedDomain: 'cheapvibecode.ru',
+      fallback: true,
+      attempts: 2,
+      balanceUnits: 1,
+      balanceError: '',
+    }],
+  }, 'служебные baseURL/apiKeyEnv/attemptDomains в состояние страницы не попадают')
+  assert.deepEqual(state.lastModelRequest, lastModelRequest)
+})
+
+test('readLastBalance приводит строки к подмножеству страницы', () => {
+  assert.equal(readLastBalance(null), null)
+  assert.equal(readLastBalance([1]), null)
+  const previous = { fetchedAt: 'old', providers: [] }
+  assert.equal(readLastBalance('x', previous), previous, 'мусор не затирает прежний снимок')
+  assert.deepEqual(readLastBalance({}), { fetchedAt: '', providers: [] })
+  assert.deepEqual(readLastBalance({ fetchedAt: 'T', providers: [{ provider: 'p', balanceUnits: Number.NaN, attempts: 'x', fallback: 'yes' }] }), {
+    fetchedAt: 'T',
+    providers: [{ provider: 'p', displayName: '', usedDomain: '', fallback: false, attempts: 0, balanceUnits: null, balanceError: '' }],
+  })
+})
+
+test('applyState нормализует мусорный endpoint и сохраняет прежний', () => {
+  const previous = { endpoint: { provider: 'cheapvibecode', currentBaseURL: 'https://a/v1', endpoints: ['https://a/v1'], retries: 2 } }
+  assert.equal(applyState({ config: configFixture(), endpoint: 'https://a/v1' }, previous).endpoint, previous.endpoint)
+  assert.equal(applyState({ config: configFixture() }, previous).endpoint, previous.endpoint, 'без поля прежнее значение остаётся')
+  const parsed = applyState({ config: configFixture(), endpoint: { endpoints: ['https://a/v1', 7, ''], retries: 'x' } })
+  assert.deepEqual(parsed.endpoint, { provider: '', currentBaseURL: '', endpoints: ['https://a/v1'], retries: 0 })
+  assert.equal(applyState({ config: configFixture(), lastBalance: [1] }).lastBalance, null)
+  assert.equal(applyState({ config: configFixture(), lastModelRequest: 'x' }).lastModelRequest, null)
+})
+
+test('applySaved подхватывает свежий endpoint из ответа переключения', () => {
+  const previous = { ...initialState(), config: configFixture(), endpoint: { provider: 'cheapvibecode', currentBaseURL: 'https://ru.cheapvibecode.ru/v1', endpoints: ['https://ru.cheapvibecode.ru/v1', 'https://cheapvibecode.ru/v1'], retries: 5 } }
+  const state = applySaved({
+    ok: true,
+    config: configFixture(),
+    features: configFixture().features,
+    endpoint: { provider: 'cheapvibecode', currentBaseURL: 'https://cheapvibecode.ru/v1', endpoints: ['https://ru.cheapvibecode.ru/v1', 'https://cheapvibecode.ru/v1'], retries: 5 },
+  }, previous)
+  assert.equal(state.endpoint.currentBaseURL, 'https://cheapvibecode.ru/v1', 'кнопки увидят новый домен без GET /state')
+  assert.equal(state.configShape, 'v2')
+})
+
+test('applySaved не теряет legacy-подсказку, если ответ форму патча не прислал', () => {
+  const previous = { ...initialState(), config: configFixture(), configShape: 'legacy' }
+  const switched = applySaved({ ok: true, config: configFixture(), features: configFixture().features }, previous)
+  assert.equal(switched.configShape, 'legacy', 'переключение домена не меняет форму конфига')
+  const saved = applySaved({ ok: true, config: configFixture(), features: configFixture().features, configShape: 'v2' }, previous)
+  assert.equal(saved.configShape, 'v2', 'сохранение groups-конфига подсказку снимает')
+  const stillLegacy = applySaved({ ok: true, config: configFixture(), features: configFixture().features, configShape: 'legacy' }, { ...previous, configShape: 'v2' })
+  assert.equal(stillLegacy.configShape, 'legacy')
+  assert.equal(applySaved({ ok: true, configShape: 'что-то ещё' }, previous).configShape, 'legacy', 'мусорное значение игнорируется')
+})
+
+test('store.balance() кладёт снимок в lastBalance и оповещает подписчиков', async () => {
+  const balanceBody = {
+    fetchedAt: '2026-12-16T10:00:00.000Z',
+    providers: [{
+      provider: 'cheapvibecode',
+      displayName: 'CheapVibeCode',
+      baseURL: 'https://cheapvibecode.ru',
+      apiKeyEnv: 'A',
+      keySet: true,
+      usedBaseURL: 'https://cheapvibecode.ru',
+      usedDomain: 'cheapvibecode.ru',
+      fallback: true,
+      attempts: 2,
+      attemptDomains: ['ru.cheapvibecode.ru', 'cheapvibecode.ru'],
+      balanceUnits: 512,
+      spentSinceLast: null,
+      balanceError: '',
+    }],
+  }
+  const { fetchImpl } = makeFetch([
+    { json: { version: '2.0.0', config: configFixture(), configShape: 'v2' } },
+    { json: balanceBody },
+  ])
+  const store = createStore({ fetch: fetchImpl })
+  await store.refresh()
+  assert.equal(store.getState().lastBalance, null, 'до замера данных нет')
+
+  const seen = []
+  const off = store.subscribe((next) => seen.push(next.lastBalance))
+  const result = await store.balance()
+  off()
+
+  assert.equal(result.ok, true)
+  const row = store.getState().lastBalance.providers[0]
+  assert.equal(row.usedDomain, 'cheapvibecode.ru')
+  assert.equal(row.fallback, true)
+  assert.equal(row.attempts, 2)
+  assert.equal(row.balanceUnits, 512)
+  assert.equal('apiKeyEnv' in row, false, 'служебные поля в состояние страницы не копируются')
+  assert.equal(seen.length, 1, 'подписчик увидел ровно одно обновление')
+})
+
+test('store.balance() при ошибке прежний снимок не затирает', async () => {
+  const { fetchImpl } = makeFetch([
+    { json: { version: '2.0.0', config: configFixture(), configShape: 'v2', lastBalance: { fetchedAt: 'old', providers: [{ provider: 'cheapvibecode', usedDomain: 'ru.cheapvibecode.ru' }] } } },
+    { status: 500, json: { error: 'boom' } },
+  ])
+  const store = createStore({ fetch: fetchImpl })
+  await store.refresh()
+  assert.equal(store.getState().lastBalance.providers[0].usedDomain, 'ru.cheapvibecode.ru')
+  const result = await store.balance()
+  assert.equal(result.ok, false)
+  assert.equal(store.getState().lastBalance.providers[0].usedDomain, 'ru.cheapvibecode.ru')
+})
+
+test('store.save подхватывает обновлённый список доменов из ответа PUT', async () => {
+  const config = configFixture()
+  config.providers.endpoints = ['https://a.example/v1', 'https://b.example/v1', 'https://c.example/v1']
+  config.providers.retries = 2
+  const { fetchImpl, calls } = makeFetch([
+    { json: { version: '2.0.0', config: configFixture(), configShape: 'v2', endpoint: { provider: 'cheapvibecode', currentBaseURL: 'https://ru.cheapvibecode.ru/v1', endpoints: ['https://ru.cheapvibecode.ru/v1', 'https://cheapvibecode.ru/v1'], retries: 5 } } },
+    { json: { ok: true, config, features: config.features, configShape: 'v2', endpoint: { provider: 'cheapvibecode', currentBaseURL: 'https://ru.cheapvibecode.ru/v1', endpoints: config.providers.endpoints, retries: 2 } } },
+  ])
+  const store = createStore({ fetch: fetchImpl })
+  await store.refresh()
+  assert.equal(store.getState().endpoint.endpoints.length, 2)
+
+  await store.save(config)
+  assert.equal(calls[1].init.method, 'PUT')
+  assert.equal(store.getState().endpoint.endpoints.length, 3, 'кнопки переключателя видят новый список без перезагрузки')
+  assert.deepEqual(store.getState().endpoint.endpoints, config.providers.endpoints)
+  assert.equal(store.getState().endpoint.retries, 2, 'бюджет попыток в подписи тоже свежий')
+})
+
+test('store.setEndpoint шлёт POST /cvc/endpoint и обновляет состояние', async () => {
+  const endpoint = { provider: 'cheapvibecode', currentBaseURL: 'https://cheapvibecode.ru/v1', endpoints: ['https://ru.cheapvibecode.ru/v1', 'https://cheapvibecode.ru/v1'], retries: 5 }
+  const { fetchImpl, calls } = makeFetch([
+    { json: { version: '2.0.0', config: configFixture(), configShape: 'v2', endpoint: { ...endpoint, currentBaseURL: 'https://ru.cheapvibecode.ru/v1' } } },
+    { json: { ok: true, config: configFixture(), features: configFixture().features, endpoint } },
+  ])
+  const store = createStore({ fetch: fetchImpl })
+  await store.refresh()
+  assert.equal(store.getState().endpoint.currentBaseURL, 'https://ru.cheapvibecode.ru/v1')
+
+  const seen = []
+  const off = store.subscribe((next) => seen.push(next.endpoint?.currentBaseURL))
+  const state = await store.setEndpoint('https://cheapvibecode.ru/v1')
+  off()
+
+  assert.equal(calls.length, 2)
+  assert.equal(calls[1].url, '/cvc/endpoint')
+  assert.equal(calls[1].init.method, 'POST')
+  assert.equal(calls[1].init.headers['content-type'], 'application/json')
+  assert.deepEqual(JSON.parse(calls[1].init.body), { baseURL: 'https://cheapvibecode.ru/v1' })
+  assert.equal(state.endpoint.currentBaseURL, 'https://cheapvibecode.ru/v1')
+  assert.deepEqual(seen, ['https://cheapvibecode.ru/v1'], 'подписчик увидел ровно одно обновление')
+})
+
+test('store.setEndpoint пробрасывает ошибку хоста и не меняет состояние', async () => {
+  const endpoint = { provider: 'cheapvibecode', currentBaseURL: 'https://ru.cheapvibecode.ru/v1', endpoints: ['https://ru.cheapvibecode.ru/v1'], retries: 5 }
+  const { fetchImpl } = makeFetch([
+    { json: { version: '2.0.0', config: configFixture(), configShape: 'v2', endpoint } },
+    { status: 400, json: { error: 'baseURL must be one of providers.endpoints' } },
+  ])
+  const store = createStore({ fetch: fetchImpl })
+  await store.refresh()
+  await assert.rejects(store.setEndpoint('https://evil.example/v1'), /providers\.endpoints/)
+  assert.equal(store.getState().endpoint.currentBaseURL, 'https://ru.cheapvibecode.ru/v1', 'домен не изменился')
 })
 
 // --------------------------------------------------------------------- стор
@@ -350,10 +564,13 @@ test('черновик читает плоский конфиг 1.x', () => {
   assert.equal(draft.values.syncAllowlist, false)
   assert.equal(draft.values.levelsCacheMinutes, 60)
   assert.equal(draft.values.timeoutMs, 15000)
-  assert.equal(draft.values.baseURL, 'https://ru.cheapvibecode.ru/v1')
+  assert.equal(draft.values.baseURL, undefined, 'поля baseURL в форме больше нет: адрес берётся из маршрута')
   // Новой группы в 1.x нет: действует умолчание схемы.
   assert.equal(draft.values.refreshMinutes, 10)
   assert.equal(draft.values.refreshSeconds, 0)
+  assert.deepEqual(draft.values.endpoints, ['https://ru.cheapvibecode.ru/v1', 'https://cheapvibecode.ru/v1'])
+  assert.equal(draft.values.retries, 5)
+  assert.equal(draft.values.modelFallback, true)
 })
 
 test('черновик предпочитает новый вид плоским ключам', () => {
@@ -431,8 +648,6 @@ test('валидация ловит долю, адрес, секунды и пу
   const base = defaultsDraft()
   const ratio = validateDraft(withField(base, 'minModelRatio', 5))
   assert.deepEqual(ratio, [{ field: 'minModelRatio', code: 'errRatio' }])
-  const url = validateDraft(withField(base, 'baseURL', 'not a url'))
-  assert.deepEqual(url, [{ field: 'baseURL', code: 'errUrl' }])
   const urls = validateDraft(withField(base, 'installerUrls', ['ftp://x']))
   assert.deepEqual(urls, [{ field: 'installerUrls', code: 'errUrl' }])
   const seconds = validateDraft(withField(base, 'refreshSeconds', 5))
@@ -445,12 +660,83 @@ test('валидация ловит долю, адрес, секунды и пу
   assert.deepEqual(noProvider, [{ field: 'provider', code: 'errEmpty' }])
 })
 
+test('валидация доменов: не-http(s) адрес, пустой список и дробные retries', () => {
+  const base = defaultsDraft()
+  const bad = validateDraft(withField(base, 'endpoints', ['https://ru.cheapvibecode.ru/v1', 'ftp://x']))
+  assert.deepEqual(bad, [{ field: 'endpoints', code: 'errUrl' }])
+  const empty = validateDraft(withField(base, 'endpoints', []))
+  assert.deepEqual(empty, [{ field: 'endpoints', code: 'errEmpty' }])
+  const fractional = validateDraft(withField(base, 'retries', 2.5))
+  assert.deepEqual(fractional, [{ field: 'retries', code: 'errInteger' }])
+  const above = validateDraft(withField(base, 'retries', 11))
+  assert.deepEqual(above, [{ field: 'retries', code: 'errNumber' }])
+  assert.deepEqual(validateDraft(withField(base, 'retries', 0)), [], 'ноль попыток — законное значение')
+})
+
 test('isHttpUrl принимает только http(s)', () => {
   assert.equal(isHttpUrl('https://ru.cheapvibecode.ru/idhw'), true)
   assert.equal(isHttpUrl('http://localhost:1234/x'), true)
   assert.equal(isHttpUrl('ftp://x'), false)
   assert.equal(isHttpUrl(''), false)
   assert.equal(isHttpUrl('nope'), false)
+})
+
+// ------------------------------------------------------------------ словари
+
+test('словари en и ru совпадают по набору ключей', () => {
+  const en = Object.keys(DICTIONARIES.en).sort()
+  const ru = Object.keys(DICTIONARIES.ru).sort()
+  assert.deepEqual(ru, en, 'ключи словарей обязаны совпадать, иначе одна локаль покажет код')
+  for (const key of en) {
+    assert.ok(typeof DICTIONARIES.en[key] === 'string' && DICTIONARIES.en[key].length > 0, `en.${key}`)
+    assert.ok(typeof DICTIONARIES.ru[key] === 'string' && DICTIONARIES.ru[key].length > 0, `ru.${key}`)
+  }
+})
+
+test('каждый ключ формы, функции и ошибки проверки есть в обоих словарях', () => {
+  const keys = new Set()
+  for (const field of FIELD_LIST) {
+    keys.add(field.labelKey)
+    keys.add(field.hintKey)
+  }
+  for (const item of FEATURE_ITEMS) {
+    keys.add(item.labelKey)
+    keys.add(item.hintKey)
+  }
+  for (const group of GROUPS) keys.add(group.titleKey)
+  // Коды ошибок проверки: `describeErrors` переводит их тем же `t(code)`.
+  for (const code of ['errNumber', 'errInteger', 'errRatio', 'errUrl', 'errEmpty', 'errSeconds', 'errMinutes']) {
+    keys.add(code)
+  }
+  // Ключи новых блоков страницы и панели баланса.
+  for (const key of [
+    'endpointTitle', 'endpointNote', 'endpointCurrent', 'endpointSwitched', 'endpointUnknown',
+    'endpointNone', 'endpointRoute', 'errEndpoint', 'lastRequests', 'lastModels', 'lastBalance',
+    'lastModelRequest', 'noData', 'fallbackLabel', 'attemptsLabel', 'balanceDomain',
+    'balanceAttempts', 'balanceFallback', 'balanceTried', 'balanceCatalogDomain',
+  ]) {
+    keys.add(key)
+  }
+  for (const key of keys) {
+    assert.ok(typeof DICTIONARIES.en[key] === 'string', `en.${key} отсутствует`)
+    assert.ok(typeof DICTIONARIES.ru[key] === 'string', `ru.${key} отсутствует`)
+  }
+})
+
+test('поля доменов описаны и лежат в группе providers', () => {
+  const byId = new Map(FIELD_LIST.map((field) => [field.id, field]))
+  assert.equal(byId.has('baseURL'), false, 'поля baseURL в форме больше нет')
+  assert.deepEqual(byId.get('endpoints').path, ['providers', 'endpoints'])
+  assert.equal(byId.get('endpoints').kind, 'list')
+  assert.deepEqual(byId.get('retries').path, ['providers', 'retries'])
+  assert.equal(byId.get('retries').min, 0)
+  assert.equal(byId.get('retries').max, 10)
+  assert.deepEqual(byId.get('modelFallback').path, ['providers', 'modelFallback'])
+  assert.equal(byId.get('modelFallback').kind, 'switch')
+  for (const id of ['endpoints', 'retries', 'modelFallback']) {
+    assert.equal(byId.get(id).group, 'providers', `${id} в группе доменов`)
+  }
+  assert.ok(GROUPS.some((group) => group.id === 'providers' && group.titleKey === 'groupDomains'))
 })
 
 // --------------------------------------------------------------- коэффициенты

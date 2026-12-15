@@ -14,8 +14,10 @@ import test from 'node:test'
 
 import {
   apiRootOf,
+  applyEndpointReport,
   balanceErrorText,
   createBalanceTracker,
+  lastBalanceSnapshot,
   readRoute,
   readSnapshot,
   register,
@@ -186,8 +188,13 @@ test('readRoute: баланс превращается в units, адрес — 
     balanceUnits: 123,
     spentSinceLast: null,
     balanceError: '',
+    usedBaseURL: 'https://ru.cheapvibecode.ru',
+    usedDomain: 'ru.cheapvibecode.ru',
+    fallback: false,
+    attempts: 1,
+    attemptDomains: ['ru.cheapvibecode.ru'],
   })
-  assert.equal(fetchImpl.calls.length, 1)
+  assert.equal(fetchImpl.calls.length, 1, 'первый кандидат ответил — обхода нет')
   assert.equal(fetchImpl.calls[0].url, 'https://ru.cheapvibecode.ru/v1/balance', 'запрос идёт на apiRoot, а не на baseURL')
   assert.equal(fetchImpl.calls[0].init.headers.Authorization, `Bearer ${KEYS.A}`)
 })
@@ -219,6 +226,60 @@ test('readRoute: сеть упала — сетевая ошибка, а не и
   assert.equal(row.balanceUnits, null)
   assert.match(row.balanceError, /^network/)
   assert.equal(JSON.stringify(row).includes(KEYS.A), false, 'ключ из текста сетевой ошибки вырезан')
+})
+
+test('readRoute: ru-домен не ответил — баланс читается с запасного домена', async () => {
+  const timeout = () => {
+    const cause = new Error('Connect Timeout Error (attempted address: ru.cheapvibecode.ru:443) (UND_ERR_CONNECT_TIMEOUT)')
+    cause.name = 'TimeoutError'
+    return cause
+  }
+  const fetchImpl = queuedFetch([
+    () => { throw timeout() },
+    () => response(200, { token_balance: 42 }),
+  ])
+  const { deps } = makeDeps({ fetchImpl })
+  const row = await readRoute(createBalanceTracker(), deps, ROUTE_A)
+
+  assert.equal(row.balanceUnits, 42, 'баланс прочитан со второго домена')
+  assert.equal(row.balanceError, '')
+  assert.equal(row.usedDomain, 'cheapvibecode.ru', 'показан фактически ответивший домен')
+  assert.equal(row.usedBaseURL, 'https://cheapvibecode.ru')
+  assert.equal(row.fallback, true)
+  assert.equal(row.attempts, 2)
+  assert.deepEqual(row.attemptDomains, ['ru.cheapvibecode.ru', 'cheapvibecode.ru'])
+  assert.equal(row.baseURL, 'https://ru.cheapvibecode.ru', 'сохранённый адрес маршрута не подменён')
+  assert.deepEqual(fetchImpl.calls.map((call) => call.url), [
+    'https://ru.cheapvibecode.ru/v1/balance',
+    'https://cheapvibecode.ru/v1/balance',
+  ])
+})
+
+test('readRoute: отказ авторизации не повторяется на запасном домене', async () => {
+  const fetchImpl = queuedFetch([() => response(401, { error: { message: 'bad key' } })])
+  const { deps } = makeDeps({ fetchImpl })
+  const row = await readRoute(createBalanceTracker(), deps, ROUTE_A)
+  assert.equal(row.balanceError, 'unauthorized (HTTP 401)')
+  assert.equal(row.attempts, 1, 'ключ не годится на любом домене — второй запрос бессмыслен')
+  assert.deepEqual(row.attemptDomains, ['ru.cheapvibecode.ru'])
+  assert.equal(row.usedDomain, '', 'ответившего домена нет')
+  assert.equal(row.fallback, false)
+  assert.equal(fetchImpl.calls.length, 1)
+})
+
+test('readRoute: исчерпание доменов даёт ошибку со списком пробованных', async () => {
+  const fetchImpl = async () => {
+    throw new Error(`getaddrinfo ENOTFOUND ${KEYS.A}`)
+  }
+  const { deps } = makeDeps({ fetchImpl })
+  const row = await readRoute(createBalanceTracker(), deps, ROUTE_A)
+  assert.equal(row.balanceUnits, null)
+  assert.equal(row.attempts, 6, 'бюджет — 1 + retries при двух доменах')
+  assert.deepEqual(row.attemptDomains, ['ru.cheapvibecode.ru', 'cheapvibecode.ru'])
+  assert.equal(row.balanceError, 'network [ru.cheapvibecode.ru, cheapvibecode.ru]')
+  assert.equal(row.usedDomain, '')
+  assert.equal(row.fallback, false)
+  assert.equal(JSON.stringify(row).includes(KEYS.A), false, 'ключа в строке нет')
 })
 
 test('readRoute: нет ключа — сети нет, в ответе только keySet: false', async () => {
@@ -381,15 +442,22 @@ test('GET /cvc/balance: снимок по маршрутам, признак к�
   const row = answer.json.providers[0]
   assert.deepEqual(Object.keys(row).sort(), [
     'apiKeyEnv',
+    'attemptDomains',
+    'attempts',
     'balanceError',
     'balanceUnits',
     'baseURL',
     'displayName',
+    'fallback',
     'keySet',
     'provider',
     'spentSinceLast',
+    'usedBaseURL',
+    'usedDomain',
   ])
   assert.equal(row.keySet, true)
+  assert.equal(row.usedDomain, 'ru.cheapvibecode.ru', 'показан фактически ответивший домен')
+  assert.equal(row.fallback, false)
   assert.equal('key' in row, false, 'значения ключа в ответе нет')
   assert.match(answer.json.fetchedAt, /^\d{4}-\d{2}-\d{2}T/)
   dispose()
@@ -531,18 +599,24 @@ test('инструмент отдаёт последний замер без н�
   assert.equal(value.ok, true)
   assert.equal(value.providers.length, 1)
   assert.deepEqual(Object.keys(value.providers[0]).sort(), [
+    'attempts',
     'balanceError',
     'balanceUnits',
     'displayName',
+    'fallback',
     'keySet',
     'provider',
     'spentSinceLast',
-  ], 'в инструменте нет baseURL и apiKeyEnv: агенту они не нужны')
+    'usedDomain',
+  ], 'в инструменте нет baseURL, apiKeyEnv и attemptDomains: агенту они не нужны')
   assert.equal(value.providers[0].provider, 'cheapvibecode')
   assert.equal(value.providers[0].displayName, 'CheapVibeCode')
   assert.equal(value.providers[0].keySet, true)
   assert.equal(value.providers[0].balanceUnits, 900)
   assert.equal(value.providers[0].spentSinceLast, 100)
+  assert.equal(value.providers[0].usedDomain, 'ru.cheapvibecode.ru')
+  assert.equal(value.providers[0].fallback, false)
+  assert.equal(value.providers[0].attempts, 1)
   assert.equal(JSON.stringify(value).includes(KEYS.A), false, 'ключа в значении инструмента нет')
   const text = renderToolText(value)
   assert.match(text, /CheapVibeCode: 900, spent 100/)
@@ -583,4 +657,69 @@ test('схема cvc_balance допускает null через oneOf, а не �
     for (const [key, child] of Object.entries(node)) walk(child, `${path}.${key}`)
   }
   walk(schema, 'output.schema')
+
+  const { usedDomain, fallback, attempts } = providers.items.properties
+  assert.deepEqual(usedDomain, { type: 'string' }, 'домен — строка, пустая при ошибке')
+  assert.deepEqual(fallback, { type: 'boolean' })
+  assert.deepEqual(attempts, { type: 'integer' })
+})
+
+test('lastBalanceSnapshot: до замера null, после — подмножество для /cvc/state', async () => {
+  const fetchImpl = queuedFetch([() => response(200, { token_balance: 77 })])
+  const { deps } = makeDeps({ fetchImpl, routes: [ROUTE_A] })
+  assert.equal(lastBalanceSnapshot(deps), null, 'до первого замера данных нет')
+
+  await readSnapshot(deps, stateFor(deps))
+  const reading = lastBalanceSnapshot(deps)
+  assert.equal(typeof reading.fetchedAt, 'string')
+  assert.deepEqual(Object.keys(reading.providers[0]).sort(), [
+    'attempts',
+    'balanceError',
+    'balanceUnits',
+    'displayName',
+    'fallback',
+    'provider',
+    'usedDomain',
+  ], 'ни baseURL, ни apiKeyEnv, ни текстов попыток')
+  assert.equal(reading.providers[0].usedDomain, 'ru.cheapvibecode.ru')
+  assert.equal(reading.providers[0].balanceUnits, 77)
+  assert.equal(JSON.stringify(reading).includes(KEYS.A), false)
+})
+
+test('lastBalanceSnapshot не создаёт состояние для чужого набора deps', () => {
+  const { deps } = makeDeps({ routes: [] })
+  assert.equal(lastBalanceSnapshot(deps), null)
+  assert.equal(lastBalanceSnapshot({}), null, 'незнакомый deps не роняет чтение состояния')
+})
+
+test('applyEndpointReport переносит только безопасные поля отчёта', () => {
+  const row = { usedBaseURL: '', usedDomain: '', fallback: false, attempts: 0, attemptDomains: [] }
+  applyEndpointReport(row, undefined)
+  assert.deepEqual(row.attemptDomains, [], 'без отчёта строка не меняется')
+
+  applyEndpointReport(row, {
+    configuredBaseURL: ROUTE_A.baseURL,
+    usedBaseURL: 'https://cheapvibecode.ru/v1',
+    usedDomain: 'cheapvibecode.ru',
+    fallback: true,
+    attempts: [
+      { baseURL: ROUTE_A.baseURL, domain: 'ru.cheapvibecode.ru', ok: false, code: 'timeout', error: `bad key ${KEYS.A}` },
+      { baseURL: 'https://cheapvibecode.ru/v1', domain: 'cheapvibecode.ru', ok: true },
+      { baseURL: 'https://cheapvibecode.ru/v1', domain: 'cheapvibecode.ru', ok: true },
+    ],
+  })
+  assert.equal(row.usedBaseURL, 'https://cheapvibecode.ru', 'в строке api root, а не baseURL')
+  assert.equal(row.usedDomain, 'cheapvibecode.ru')
+  assert.equal(row.fallback, true)
+  assert.equal(row.attempts, 3)
+  assert.deepEqual(row.attemptDomains, ['ru.cheapvibecode.ru', 'cheapvibecode.ru'], 'домены без повторов')
+  assert.equal(JSON.stringify(row).includes(KEYS.A), false, 'тексты попыток в строку не копируются')
+})
+
+test('balanceErrorText добавляет домены только когда их больше одного', () => {
+  const error = Object.assign(new Error('x'), { code: 'network' })
+  assert.equal(balanceErrorText(error), 'network')
+  assert.equal(balanceErrorText(error, []), 'network')
+  assert.equal(balanceErrorText(error, ['ru.cheapvibecode.ru']), 'network')
+  assert.equal(balanceErrorText(error, ['ru.cheapvibecode.ru', 'cheapvibecode.ru']), 'network [ru.cheapvibecode.ru, cheapvibecode.ru]')
 })

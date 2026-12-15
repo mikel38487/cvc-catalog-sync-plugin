@@ -16,6 +16,7 @@ import {
   DEFAULTS,
   FEATURE_KEYS,
   LEGACY_KEYS,
+  MAX_RETRIES,
   configShapeOf,
   featuresOf,
   isVolatileReference,
@@ -47,11 +48,7 @@ function isVolatileAt(schema, path) {
 /** Все листья групп конфига как пути `['поле', 'ключ']`. */
 const LEAF_PATHS = [
   ...FEATURE_KEYS.map((key) => ['features', key]),
-  ['providers', 'match'],
-  ['providers', 'entryId'],
-  ['providers', 'apiKeyEnv'],
-  ['providers', 'baseURL'],
-  ['providers', 'timeoutMs'],
+  ...Object.keys(DEFAULTS.providers).map((key) => ['providers', key]),
   ...Object.keys(DEFAULTS.catalog).map((key) => ['catalog', key]),
   ...Object.keys(DEFAULTS.coefficients).map((key) => ['coefficients', key]),
   ...Object.keys(DEFAULTS.balance).map((key) => ['balance', key]),
@@ -92,6 +89,10 @@ test('DEFAULTS заморожены и не меняются рантаймом'
   assert.equal(Object.isFrozen(DEFAULTS), true)
   assert.equal(Object.isFrozen(DEFAULTS.catalog), true)
   assert.equal(Object.isFrozen(DEFAULTS.providers.match), true)
+  assert.equal(Object.isFrozen(DEFAULTS.providers.endpoints), true)
+  assert.deepEqual([...DEFAULTS.providers.endpoints], ['https://ru.cheapvibecode.ru/v1', 'https://cheapvibecode.ru/v1'])
+  assert.equal(DEFAULTS.providers.retries, 5)
+  assert.equal(DEFAULTS.providers.modelFallback, true)
   assert.throws(() => {
     /** @type {any} */ (DEFAULTS).catalog.provider = 'x'
   }, TypeError)
@@ -207,12 +208,34 @@ test('volatile-ссылки читают переходы от плоских к
 test('битые значения не бросают, а заменяются умолчаниями', () => {
   const config = normalizeConfig({
     features: { catalogSync: 'yes', coefficients: 1, balance: null },
-    providers: { match: [], baseURL: 'ftp://x', timeoutMs: 0 },
+    providers: { match: [], baseURL: 'ftp://x', timeoutMs: 0, endpoints: ['ftp://y', 42], retries: -1, modelFallback: 'yes' },
     catalog: { intervalHours: -1, minModelRatio: 5, keepModels: 'x', installerUrls: ['bad'] },
     coefficients: { refreshMinutes: 0 },
     balance: { refreshSeconds: -3 },
   })
   assert.deepEqual(config, DEFAULTS)
+})
+
+test('endpoints: мусорные адреса выбрасываются, пустой список заменяется умолчанием', () => {
+  const config = normalizeConfig({ providers: { endpoints: ['https://a.example/v1', '  ', 'ftp://b', 'https://b.example/v1/'] } })
+  assert.deepEqual(config.providers.endpoints, ['https://a.example/v1', 'https://b.example/v1/'])
+  assert.deepEqual(normalizeConfig({ providers: { endpoints: [] } }).providers.endpoints, [...DEFAULTS.providers.endpoints])
+  assert.deepEqual(normalizeConfig({ providers: { endpoints: 'https://a.example/v1' } }).providers.endpoints, [...DEFAULTS.providers.endpoints])
+})
+
+test('retries усекается в [0, MAX_RETRIES], выход за границы даёт умолчание', () => {
+  assert.equal(normalizeConfig({ providers: { retries: 0 } }).providers.retries, 0)
+  assert.equal(normalizeConfig({ providers: { retries: 10 } }).providers.retries, 10)
+  assert.equal(normalizeConfig({ providers: { retries: 2.7 } }).providers.retries, 2)
+  assert.equal(normalizeConfig({ providers: { retries: 11 } }).providers.retries, DEFAULTS.providers.retries)
+  assert.equal(normalizeConfig({ providers: { retries: -2 } }).providers.retries, DEFAULTS.providers.retries)
+  assert.equal(normalizeConfig({ providers: { retries: 'five' } }).providers.retries, DEFAULTS.providers.retries)
+})
+
+test('modelFallback читается только как настоящее булево', () => {
+  assert.equal(normalizeConfig({ providers: { modelFallback: false } }).providers.modelFallback, false)
+  assert.equal(normalizeConfig({ providers: { modelFallback: true } }).providers.modelFallback, true)
+  assert.equal(normalizeConfig({ providers: { modelFallback: 'off' } }).providers.modelFallback, DEFAULTS.providers.modelFallback)
 })
 
 test('необъектный вход даёт дефолты', () => {
@@ -306,6 +329,22 @@ test('validateConfigInput называет неверные поля', () => {
 test('validateConfigInput отклоняет пустые installerUrls и необъектную группу', () => {
   assert.ok(validateConfigInput({ catalog: { installerUrls: [] } }).includes('catalog.installerUrls: non-empty list of URLs required'))
   assert.ok(validateConfigInput({ providers: 'x' }).includes('providers: object required'))
+})
+
+test('validateConfigInput принимает корректный список доменов и retries', () => {
+  assert.deepEqual(validateConfigInput({
+    providers: { endpoints: ['https://ru.cheapvibecode.ru/v1', 'https://cheapvibecode.ru/v1'], retries: 0, modelFallback: false },
+  }), [])
+})
+
+test('validateConfigInput называет неверные endpoints, retries и modelFallback', () => {
+  assert.ok(validateConfigInput({ providers: { endpoints: [] } }).includes('providers.endpoints: non-empty list of URLs required'))
+  assert.ok(validateConfigInput({ providers: { endpoints: 'https://a.example' } }).includes('providers.endpoints: non-empty list of URLs required'))
+  assert.ok(validateConfigInput({ providers: { endpoints: ['ftp://a'] } }).includes('providers.endpoints: every item must be an http(s) URL'))
+  assert.ok(validateConfigInput({ providers: { retries: 2.5 } }).includes(`providers.retries: integer in [0, ${MAX_RETRIES}] required`))
+  assert.ok(validateConfigInput({ providers: { retries: 11 } }).includes(`providers.retries: integer in [0, ${MAX_RETRIES}] required`))
+  assert.ok(validateConfigInput({ providers: { retries: -1 } }).includes(`providers.retries: integer in [0, ${MAX_RETRIES}] required`))
+  assert.ok(validateConfigInput({ providers: { modelFallback: 'yes' } }).includes('providers.modelFallback: boolean required'))
 })
 
 test('configShapeOf: только плоские ключи — legacy, группы — v2', () => {

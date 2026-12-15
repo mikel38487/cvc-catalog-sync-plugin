@@ -66,9 +66,12 @@ The same form appears in two places:
   by the package name). In the collapsed list the block renders as a one-line
   summary.
 
-One group of switches at the top (**Features**) and then the parameter groups:
-**Catalog**, **Coefficients**, **Balance** and **Advanced**. The switches decide
-which of the first three groups has any effect; the **Advanced** group holds the
+One group of switches at the top (**Features**), then the **CheapVibeCode
+domain** block with one button per configured endpoint, and then the parameter
+groups: **Catalog**, **Coefficients**, **Balance**, **Domains and fallback** and
+**Advanced**. The switches decide which of the first three groups has any effect;
+**Domains and fallback** holds the failover list, the attempt budget and the
+experimental model-request interception; the **Advanced** group holds the
 provider lookup (`providers.*`) and the level cache, and stays visible with every
 function off, because it configures the lookup all three share.
 
@@ -105,7 +108,10 @@ Buttons:
 Check and apply use the **saved** settings, so press Save first; the page marks
 unsaved changes. Below the buttons the page shows the last run: catalog,
 current and next model counts, the level source, added, removed and changed
-models, allowlist changes, warnings and the patch path.
+models, allowlist changes, warnings and the patch path. Under it, **Last
+requests** lists the domain that answered the catalog, the balance and the last
+intercepted model request; a row without data says so instead of showing the
+configured domain as if it had worked.
 
 ## Configuration
 
@@ -125,7 +131,12 @@ need to be present:
       match: ['cheapvibecode.ru']       # host names that identify the provider
       entryId: llm-pi-ai                # patch row that owns the provider routes
       apiKeyEnv: CVC_DEEPSEEK_API_KEY   # fallback credential name, never the value
-      baseURL: https://ru.cheapvibecode.ru/v1
+      baseURL: https://ru.cheapvibecode.ru/v1   # kept for compatibility; requests use the route
+      endpoints:                        # failover order for every plugin request
+        - https://ru.cheapvibecode.ru/v1
+        - https://cheapvibecode.ru/v1
+      retries: 5                        # additional attempts, so up to 1 + retries
+      modelFallback: true               # experimental: retry model requests on the next domain
       timeoutMs: 20000
     catalog:
       provider: cheapvibecode           # route key whose models are written
@@ -251,10 +262,12 @@ are theme tokens, so the dot stays readable in the light theme.
 
 Clicking the button opens a panel with one card per route: display name, route
 key, `baseURL`, the credential name and whether the key was found, the remaining
-balance in provider units, and the spend since the previous reading (when
-`showDelta` is on). The panel can be dragged, remembers its position in
-`localStorage` under `cvc:panel-pos`, and offers **Refresh** and **Reset
-position**. It stays inside the viewport and does not write into
+balance in provider units, the spend since the previous reading (when
+`showDelta` is on), and the domain that actually answered — with the fallback
+flag and the attempt count when the first domain did not reply. On an error the
+card lists the domains that were tried. The panel can be dragged, remembers its
+position in `localStorage` under `cvc:panel-pos`, and offers **Refresh** and
+**Reset position**. It stays inside the viewport and does not write into
 `document.body`.
 
 `refreshSeconds` is `0` by default: the panel reads the balance when it is opened
@@ -274,6 +287,115 @@ Before any reading, `fetchedAt` is `null`. In a route's row, `balanceUnits` is
 `null` if no balance was read, and `spentSinceLast` is `null` if no decrease
 was measured. Neither means zero. The tool is available only with balance on.
 
+## Domains and failover
+
+CheapVibeCode serves two main domains, `ru.cheapvibecode.ru` and
+`cheapvibecode.ru`, and either can fail on its own. On 2026-12-16 the `ru` host
+was down at Cloudflare and every request died with `Connect Timeout Error
+(attempted address: ru.cheapvibecode.ru:443) (UND_ERR_CONNECT_TIMEOUT)`.
+
+Every request the plugin makes — catalog, coefficients, balance and the
+installer scripts — now walks an ordered candidate list: the `baseURL` of the
+route in `llm-pi-ai` first, then `providers.endpoints`, without repeating the
+current address. The budget is `1 + providers.retries` attempts and the
+candidates are used round-robin, so a list with a single domain still gets the
+same number of attempts.
+
+Only network and temporary failures are repeated: the `network` and `timeout`
+codes (which covers `UND_ERR_CONNECT_TIMEOUT`) and HTTP 502, 503, 504 and
+520–530. Everything else is rethrown at once — a cancellation, `401`/`403`,
+other 4xx, malformed JSON, a missing key or an invalid address will not be fixed
+by another domain, and retrying them only wastes time and quota. An external
+`AbortSignal` stops the walk immediately.
+
+**A fallback never rewrites the stored `baseURL`.** The substitution lives inside
+one request; the profile patch keeps the address you configured.
+
+Each path in `catalog.installerUrls` is additionally mirrored onto every
+candidate origin, keeping the path and the query. The walk is domain-major: all
+installer paths on the route's current domain first, then all of them on the next
+one. Profiles usually list only the `ru` installers, so without the mirrors a dead
+`ru` host would also mean no reasoning-level map — and after switching the route
+by hand the working domain is tried first, not the `ru` one from the config.
+`levelsSource` reports the URL that actually answered.
+
+### Which domain answered
+
+The domain that really answered is shown, never the configured one pretending it
+worked:
+
+- **Balance panel** — each card carries `usedDomain`, the `fallback` flag and the
+  attempt count; on an error the card lists the domains that were tried.
+- **Settings page → Last requests** — the catalog/models domain from the last run
+  (`endpointDomain`, with `endpointFallback` and `endpointAttempts`), the balance
+  domain per provider, and the last intercepted model request. Without data the
+  row says "no data yet" instead of guessing.
+- **Agent tools** — `cvc_catalog` returns `endpointDomain`, `endpointAttempts`
+  and `endpointFallback`; `cvc_balance` returns `usedDomain`, `fallback` and
+  `attempts` per provider.
+
+### Switching the endpoint by hand
+
+Automatic failover covers a request, but sometimes you want the route itself to
+point at the working domain. The **CheapVibeCode domain** block on the settings
+page draws one button per entry of `providers.endpoints`: the label is the
+hostname, the tooltip is the full URL, and the current domain is marked and
+disabled. One click writes `providers[catalog.provider].baseURL` in the
+`llm-pi-ai` row through `configEditor.edit()`, so the file comments and every
+other field and route stay intact, and drops the catalog cache so the next
+request goes to the new domain. There is no Save button here: it is an emergency
+switch, not a setting.
+
+The same thing over HTTP is `POST /cvc/endpoint` with `{baseURL}`. The address
+must be present in `providers.endpoints` (`400` otherwise), and a missing or
+ambiguous patch row or provider route answers `409`.
+
+### Experimental: model request interception
+
+`providers.modelFallback` (on by default) wraps `globalThis.fetch`. This is the
+only place a model request can be moved to another domain: `dsh-llm-pi-ai` builds
+its OpenAI client with `fetch: undefined`, and the SDK takes the global function
+when it creates a client for a stream. DSH's own retry repeats the request
+against the same `baseURL`, so a dead domain ends the session even when the other
+one is alive.
+
+The wrapper is deliberately narrow:
+
+- only inference requests to CVC hosts — the host must match a candidate and the
+  path must end with `/chat/completions`, `/responses` or `/messages`. The
+  catalog, the balance, the installers and foreign hosts are never touched;
+- only connection-phase failures, that is a `fetch` rejection whose `code`
+  (searched along the `cause` chain) is one of `UND_ERR_CONNECT_TIMEOUT`,
+  `ECONNREFUSED`, `ENOTFOUND`, `EAI_AGAIN`, `ENETUNREACH`, `EHOSTUNREACH` or
+  `ETIMEDOUT`. An HTTP response — including 4xx and 5xx — and an error in the
+  middle of a stream are passed through: DSH's built-in retry owns those;
+- only replayable bodies. A string, `Buffer`, `TypedArray`, `ArrayBuffer`,
+  `URLSearchParams`, `Blob` or `FormData` can be sent again; a `ReadableStream`
+  or an async iterable is read once, so such a request goes to the original
+  `fetch` without a retry;
+- an aborted `init.signal` stops the rotation, and the stored `baseURL` is never
+  changed.
+
+On retry the request is moved onto the next candidate's base: if the URL starts
+with a candidate base (`origin` plus a path such as `/custom/v1`), that base is
+replaced wholesale and the rest of the path, the query and the hash are kept. If
+no base matches, only the origin is swapped and the path stays as the SDK built
+it, so `/v1` is not duplicated. The wrapper is removed when the flag is turned
+off and when the plugin stops, and only if `globalThis.fetch` is still ours:
+another plugin's wrapper is left alone. Every install captures its own neighbour
+in the chain, so a wrapper that another plugin kept a reference to stays
+transparent after our removal instead of looping, and chaining survives
+re-installation. The report of the last intercepted request is available as
+`lastModelRequest` in `GET /cvc/state` and is shown on the settings page.
+`fallback` in that report is only true when the domain actually changed: a retry
+that succeeded on the same domain is not a failover.
+
+**Limits:** the interception does not fix a wrong key, a quota refusal or any
+HTTP error, does not replace DSH's retry, and depends on a private contract —
+that pi-ai's OpenAI client uses the global `fetch` with a URL string and a
+replayable body. If that changes, the wrapper stops matching and model requests
+simply go through untouched.
+
 ## HTTP contract
 
 All `/cvc` routes, including `/cvc/health`, use DSH's connection authorization.
@@ -283,12 +405,28 @@ prefix is not registered; the enabled agent tools are still available.
 
 | Method | Path | Body | Answer |
 |---|---|---|---|
-| GET | `/cvc/state` | — | `{version, features, config, configShape, status, lastRun, patchPath, rowId}` |
-| PUT | `/cvc/config` | `{config}` | `{ok, config, features}`; on error `400` with `fields` |
+| GET | `/cvc/state` | — | `{version, features, config, configShape, status, lastRun, patchPath, rowId, endpoint, lastBalance, lastModelRequest}` |
+| PUT | `/cvc/config` | `{config}` | `{ok, config, features, configShape, endpoint, lastBalance, lastModelRequest}`; on error `400` with `fields` |
+| POST | `/cvc/endpoint` | `{baseURL}` | `{ok, config, features, endpoint, lastBalance, lastModelRequest}`; `400` when the address is not in `providers.endpoints`, `409` when the row or the route is missing or ambiguous |
 | POST | `/cvc/run` | `{action: 'plan' \| 'apply', force?}` | the run result |
 | GET | `/cvc/coefficients` | — | `{models, providers, fetchedAt, stale}`; `404` when the function is off |
 | GET | `/cvc/balance` | — | `{providers, fetchedAt}`; `404` when the function is off |
 | GET | `/cvc/health` | — | `{ok, version}` |
+
+`endpoint` is `{provider, currentBaseURL, endpoints, retries}`, where
+`currentBaseURL` is the `baseURL` the route actually stores in the profile patch
+(`''` when the patch cannot be read). `lastBalance` is the snapshot the balance
+panel already took — `{fetchedAt, providers: [{provider, displayName, usedDomain,
+fallback, attempts, balanceUnits, balanceError}]}` — or `null` before the first
+reading; opening the page never spends a balance request. `lastModelRequest` is
+the report of the last intercepted model request, or `null`.
+
+Both write routes answer with the same fresh blocks, so the page needs no second
+request: `PUT /cvc/config` returns the new `endpoint` (saving can change
+`providers.endpoints` and `providers.retries`) and the resulting `configShape`,
+and `POST /cvc/endpoint` returns the new `currentBaseURL`. The endpoint switch
+does not return `configShape`, because it does not touch the plugin row — the
+page keeps whatever shape the patch already had, including the 1.x hint.
 
 DSH returns `401` without valid authentication and `403` when access is
 forbidden, including cross-site requests. If the authorization check fails

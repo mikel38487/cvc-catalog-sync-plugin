@@ -32,8 +32,10 @@ import {
 } from './lib/config.js'
 import * as apiModule from './lib/cvc-api.js'
 import { CvcApiError, fetchModels } from './lib/cvc-api.js'
+import { endpointCandidates, withEndpointFallback } from './lib/fallback.js'
 import * as httpModule from './lib/http.js'
 import { CVC_PREFIX, createRouter, methodNotAllowed, sendJson } from './lib/http.js'
+import { createModelFallback } from './lib/model-fallback.js'
 import * as providersModule from './lib/providers.js'
 import {
   apiKeyFor, catalogTarget, findEditableRow, findProviderEntry, pickRoute,
@@ -123,8 +125,20 @@ export function apply(ctx, config = {}) {
         .map(({ provider, displayName }) => ({ provider, displayName }))
       const key = await resolveKey(ctx, target.keyRef)
       signal.throwIfAborted()
-      const models = await fetchModels({ baseURL: target.route.baseURL, key, timeoutMs: cfg.providers.timeoutMs, signal })
-      return { models, providers, fetchedAt: new Date().toISOString() }
+      // Фолбэк по доменам CVC: сохранённый baseURL маршрута не меняется,
+      // подмена живёт только внутри этого запроса, а отчёт едет в `data`.
+      const { value, report } = await withEndpointFallback({
+        configuredBaseURL: target.route.baseURL,
+        endpoints: cfg.providers.endpoints,
+        retries: cfg.providers.retries,
+        secret: key,
+        signal,
+        run: (baseURL) => fetchModels({ baseURL, key, timeoutMs: cfg.providers.timeoutMs, signal }),
+      })
+      if (report.fallback === true) {
+        log('warn', `catalog: ${report.configuredBaseURL} did not answer, used ${report.usedDomain} after ${report.attempts.length} attempt(s)`)
+      }
+      return { models: value, providers, fetchedAt: new Date().toISOString(), endpoint: report }
     },
     ttlMs: () => Math.max(1, current.coefficients.refreshMinutes) * 60000,
   })
@@ -149,6 +163,44 @@ export function apply(ctx, config = {}) {
     const fallback = route === undefined ? undefined : catalogTarget(entry, cfg, route.provider)
     if (fallback !== undefined) return cacheFor(fallback).get()
     throw new CvcApiError('no-route', `provider route "${wanted}" is not configured in "${cfg.providers.entryId}"`)
+  }
+
+  /**
+   * Кандидаты для перехвата запросов к модели: `baseURL` маршрута первым,
+   * затем `providers.endpoints` без повторов.
+   * @returns {string[]}
+   */
+  function modelEndpointCandidates() {
+    const cfg = current
+    const { entry } = findProviderEntry(ctx, cfg.providers.entryId)
+    const route = pickRoute(routesFromEntry(entry, cfg), cfg.catalog.provider)
+    return endpointCandidates(route?.baseURL ?? '', cfg.providers.endpoints)
+  }
+
+  /**
+   * Экспериментальный перехват сетевых ошибок запросов к модели.
+   *
+   * Живёт на `globalThis.fetch`, потому что OpenAI SDK внутри pi-ai берёт его
+   * при создании клиента и не принимает подмену через конфиг. Ставится и
+   * снимается по `providers.modelFallback`; последний отчёт уходит в
+   * `/cvc/state` как `lastModelRequest`.
+   */
+  const modelFallback = createModelFallback({
+    candidates: modelEndpointCandidates,
+    retries: () => current.providers.retries,
+    log,
+  })
+
+  /** Привести обёртку `fetch` в соответствие с флагом `providers.modelFallback`. */
+  function syncModelFallback() {
+    const wanted = current.providers.modelFallback === true
+    if (wanted && !modelFallback.installed()) {
+      modelFallback.install()
+      log('info', 'experimental model-request fallback installed on globalThis.fetch')
+    } else if (!wanted && modelFallback.installed()) {
+      modelFallback.dispose()
+      log('info', 'experimental model-request fallback removed from globalThis.fetch')
+    }
   }
 
   /**
@@ -275,6 +327,7 @@ export function apply(ctx, config = {}) {
     for (const feature of FEATURE_KEYS) {
       if (current.features[feature] === true) mountFeature(feature)
     }
+    syncModelFallback()
     log('info', 'configuration updated without restart')
   }
 
@@ -288,6 +341,14 @@ export function apply(ctx, config = {}) {
         version: VERSION,
         readConfig: () => current,
         store,
+        readLastBalance: () => balanceModule.lastBalanceSnapshot(featureDeps),
+        readLastModelRequest: () => modelFallback.report(),
+        // Смена домена маршрута обязана обнулить кэш каталога: `cacheFor`
+        // сравнивает target, но ждать следующего чтения незачем.
+        onEndpointChange: () => {
+          cachedTarget = undefined
+          cache.clear()
+        },
       }),
       router.register('health', (req, res) => {
         if (String(req.method ?? 'GET').toUpperCase() !== 'GET') {
@@ -308,6 +369,7 @@ export function apply(ctx, config = {}) {
   for (const feature of FEATURE_KEYS) {
     if (current.features[feature] === true) mountFeature(feature)
   }
+  syncModelFallback()
 
   // Правка volatile-полей строки патча: перемонтировать функции по новым
   // значениям. `sameConfig` не даст сделать работу дважды (например, после
@@ -316,9 +378,11 @@ export function apply(ctx, config = {}) {
     applyConfig(readPluginConfig(config))
   }), 'cvc-catalog-sync: volatile config')
 
-  // Выключение плагина снимает всё, что зарегистрировали функции.
+  // Выключение плагина снимает всё, что зарегистрировали функции, включая
+  // обёртку глобального `fetch`: чужой код не должен остаться на нашей подмене.
   ctx.effect(() => () => {
     for (const feature of FEATURE_KEYS) unmountFeature(feature)
+    modelFallback.dispose()
     cache.clear()
   }, 'cvc-catalog-sync: feature teardown')
 

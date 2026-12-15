@@ -95,6 +95,35 @@ names the surface, what the plugin does with it, and the symptom when it changes
 | `ctx.locale.register` / `ctx.locale.bind` | `src/client/index.js` | the en/ru dictionaries, including the section label | the interface falls back to dictionary keys or loses the section title |
 | `window.__ModuleLoader__.load` | `tools/build-client.mjs` | the wrapper the DSH client loader expects | the browser half does not load; `client.js` is not registered |
 
+## Experimental private contract: the global `fetch`
+
+`providers.modelFallback` wraps `globalThis.fetch` in the host process. This is
+**not** a DSH API and is not covered by any compatibility promise — it is an
+experiment that depends on a chain of private implementation details, verified
+against the DSH 0.3 and pi-ai sources:
+
+| Assumption | Where it comes from | If it stops holding |
+| --- | --- | --- |
+| model requests go through the global `fetch` | `dsh-llm-pi-ai` → pi-ai `openai-completions` → `new OpenAI({ baseURL, fetch: undefined })`; the SDK takes `globalThis.fetch` when it builds a client for a stream | the wrapper never matches; model requests go through untouched and DSH's own retry is the only one |
+| the call shape is `fetch(url, init)` with a URL **string** | the OpenAI SDK | a `Request` object is passed straight to the original `fetch`, again without interception |
+| `init.body` is a JSON string, so it can be sent again | the OpenAI SDK | a `ReadableStream` or async-iterable body is detected and sent once, without a retry |
+| connection failures reject with a `code` on the error or on its `cause` | undici / `node:net` | the error is not classified as a connection failure and is rethrown at once |
+| the inference paths end with `/chat/completions`, `/responses` or `/messages` | the OpenAI-compatible and Anthropic-compatible surfaces CVC exposes | a new path is simply not intercepted; nothing else breaks |
+
+The wrapper is defensive on purpose: it only ever rewrites a request whose host is
+already a CVC candidate (replacing the matched candidate base, or only the origin
+when no base matches), it never rewrites the stored `baseURL`, and it removes
+itself when the flag is turned off or the plugin stops — and only if
+`globalThis.fetch` is still ours, so another plugin's wrapper is left in place.
+Each install captures its own neighbour in the chain at install time, so a
+wrapper another plugin kept a reference to stays a transparent pass-through after
+our removal instead of recursing, and re-installing on top of a foreign wrapper
+still reaches the network. The worst realistic failure is therefore "the
+interception stops doing anything", not "a broken request".
+
+Turn it off with `providers.modelFallback: false` if a DSH or pi-ai update makes
+model requests behave oddly; nothing else in the plugin depends on the flag.
+
 ## What to do when DSH changes
 
 1. Start with the console of the DSH web UI. Each surface fails independently, so
@@ -114,10 +143,14 @@ names the surface, what the plugin does with it, and the symptom when it changes
    same model id can belong to another provider.
 6. If the theme tokens are renamed, `src/client/css.js` is the only file with
    colours. Keep using tokens; hard-coded colours would break the light theme.
-7. Run the tests after the change. `test/client-render.test.mjs` mounts the page
+7. If pi-ai starts passing its own `fetch` to the OpenAI client, the model-request
+   interception in `lib/model-fallback.js` stops matching. Check the assumptions in
+   the table above before touching the module.
+8. Run the tests after the change. `test/client-render.test.mjs` mounts the page
    on a fake React and fails when a registration shape changes;
    `test/gating.test.mjs` fails when the volatile path stops mounting or
-   unmounting a function.
+   unmounting a function; `test/model-fallback.test.mjs` fails when the wrapper
+   stops restoring the global `fetch`.
 
 ## Deliberate non-dependencies
 
@@ -137,6 +170,7 @@ names the surface, what the plugin does with it, and the symptom when it changes
 
 | Plugin version | DSH range | Notes |
 | --- | --- | --- |
+| 2.1.0 | `>=0.2.2-rc.3 <0.4.0` | domain failover for every plugin request, `POST /cvc/endpoint`, and the experimental `globalThis.fetch` wrapper for model requests (`providers.modelFallback`) |
 | 2.0.7 | `>=0.2.2-rc.3 <0.4.0` | uses WebServer `auth: 'required'` and its `PeerScope`; retains `requestRejection`; checked on DSH 0.3.0-rc.1 |
 | 2.0.6 | `>=0.2.2-rc.3 <0.4.0` | direct `connection.admit` experiment; superseded by 2.0.7 after the Desktop live check returned 503 |
 | 2.0.5 | `>=0.2.2-rc.3 <0.4.0` | accepts the synced-config argument of the browser `apply`; checked on DSH 0.3.0-rc.1 |
@@ -246,6 +280,36 @@ DSH, и поэтому экспорт `inject` нельзя убирать.
 | `ctx.locale.register` / `ctx.locale.bind` | `src/client/index.js` | словари en/ru, включая подпись раздела | интерфейс покажет ключи словаря или потеряет заголовок раздела |
 | `window.__ModuleLoader__.load` | `tools/build-client.mjs` | обёртку, которую ждёт загрузчик клиента DSH | браузерная половина не загрузится; `client.js` не зарегистрируется |
 
+## Экспериментальный приватный контракт: глобальный `fetch`
+
+`providers.modelFallback` подменяет `globalThis.fetch` в процессе хоста. Это
+**не** API DSH и никаким обещанием совместимости не покрыто — эксперимент
+держится на цепочке приватных деталей реализации, проверенной по исходникам
+DSH 0.3 и pi-ai:
+
+| Допущение | Откуда оно взялось | Если перестанет выполняться |
+| --- | --- | --- |
+| запросы к модели идут через глобальный `fetch` | `dsh-llm-pi-ai` → pi-ai `openai-completions` → `new OpenAI({ baseURL, fetch: undefined })`; SDK берёт `globalThis.fetch` при создании клиента на стрим | обёртка ни с чем не совпадёт; запросы к модели пойдут насквозь, и единственным повтором останется штатный ретрай DSH |
+| форма вызова — `fetch(url, init)` с адресом-**строкой** | OpenAI SDK | объект `Request` передаётся в оригинальный `fetch` как есть, тоже без перехвата |
+| `init.body` — JSON-строка, поэтому тело можно отправить ещё раз | OpenAI SDK | тело-`ReadableStream` или async-итератор распознаётся и отправляется один раз, без повтора |
+| сбой подключения отклоняется ошибкой с `code` на ней или на её `cause` | undici / `node:net` | ошибка не классифицируется как сбой подключения и пробрасывается сразу |
+| inference-пути заканчиваются на `/chat/completions`, `/responses` или `/messages` | OpenAI- и Anthropic-совместимые поверхности CVC | новый путь просто не перехватывается; больше ничего не ломается |
+
+Обёртка намеренно оборонительная: она переписывает только запрос, чей хост уже
+есть среди кандидатов CVC (заменяя совпавшую базу кандидата, а если база не
+опознана — только origin), никогда не переписывает сохранённый `baseURL` и
+снимает себя при выключении флага и при остановке плагина — причём только если на
+`globalThis.fetch` всё ещё она, поэтому чужая обёртка остаётся на месте. Каждая
+установка захватывает своего соседа по цепочке на момент установки, поэтому
+обёртка, ссылку на которую сохранил чужой плагин, после нашего снятия остаётся
+прозрачной передачей дальше и не зацикливается, а повторная установка поверх
+чужой обёртки всё равно доходит до сети. Реалистичный худший исход — «перехват
+перестал что-либо делать», а не «сломанный запрос».
+
+Выключите `providers.modelFallback: false`, если обновление DSH или pi-ai
+сделало запросы к модели странными; больше от этого флага в плагине ничего не
+зависит.
+
 ## Что делать при обновлении DSH
 
 1. Начните с консоли веб-интерфейса DSH. Каждая поверхность отказывает
@@ -267,10 +331,14 @@ DSH, и поэтому экспорт `inject` нельзя убирать.
 6. Если переименуют токены темы, `src/client/css.js` — единственный файл с
    цветами. Продолжайте использовать токены; жёстко заданные цвета сломают
    светлую тему.
-7. Прогоните тесты после правки. `test/client-render.test.mjs` монтирует
+7. Если pi-ai начнёт передавать клиенту OpenAI собственный `fetch`, перехват
+   запросов к модели в `lib/model-fallback.js` перестанет совпадать с ними.
+   Сверьтесь с таблицей допущений выше, прежде чем править модуль.
+8. Прогоните тесты после правки. `test/client-render.test.mjs` монтирует
    страницу на поддельном React и падает, когда меняется форма регистрации;
    `test/gating.test.mjs` падает, когда volatile-путь перестаёт монтировать и
-   снимать функцию.
+   снимать функцию; `test/model-fallback.test.mjs` падает, когда обёртка перестаёт
+   возвращать глобальный `fetch` на место.
 
 ## Намеренные не-зависимости
 
@@ -291,6 +359,7 @@ DSH, и поэтому экспорт `inject` нельзя убирать.
 
 | Версия плагина | Диапазон DSH | Примечания |
 | --- | --- | --- |
+| 2.1.0 | `>=0.2.2-rc.3 <0.4.0` | обход доменов для всех запросов плагина, `POST /cvc/endpoint` и экспериментальная обёртка `globalThis.fetch` для запросов к модели (`providers.modelFallback`) |
 | 2.0.7 | `>=0.2.2-rc.3 <0.4.0` | использует `auth: 'required'` и `PeerScope` от WebServer, сохраняет `requestRejection`; проверен на DSH 0.3.0-rc.1 |
 | 2.0.6 | `>=0.2.2-rc.3 <0.4.0` | эксперимент с прямым `connection.admit`; заменён на 2.0.7 после живого ответа Desktop 503 |
 | 2.0.5 | `>=0.2.2-rc.3 <0.4.0` | принимает аргумент синхронизируемой конфигурации в браузерном `apply`; проверен на DSH 0.3.0-rc.1 |

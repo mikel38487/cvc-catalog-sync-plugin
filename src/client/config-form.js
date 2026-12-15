@@ -26,11 +26,19 @@ export const FEATURE_ITEMS = Object.freeze([
   { key: 'balance', labelKey: 'featureBalance', hintKey: 'featureBalanceHint' },
 ])
 
-/** Группы параметров в порядке показа. */
+/**
+ * Группы параметров в порядке показа.
+ *
+ * `id` группы — это и ключ группы конфига, в которой живут её поля:
+ * `draftToConfig` создаёт по нему объект, поэтому отдельный id добавил бы в
+ * тело запроса пустой ключ, которого нет в схеме. Блок «Домены и фолбэк»
+ * целиком лежит в `providers`, хотя показывается отдельной группой.
+ */
 export const GROUPS = Object.freeze([
   { id: 'catalog', titleKey: 'groupCatalog' },
   { id: 'coefficients', titleKey: 'groupCoefficients' },
   { id: 'balance', titleKey: 'groupBalance' },
+  { id: 'providers', titleKey: 'groupDomains' },
   { id: 'advanced', titleKey: 'groupAdvanced' },
 ])
 
@@ -57,10 +65,16 @@ const FIELDS = [
   { id: 'refreshSeconds', group: 'balance', path: ['balance', 'refreshSeconds'], legacy: null, kind: 'number', min: 0, step: 5, labelKey: 'refreshSeconds', hintKey: 'refreshSecondsHint' },
   { id: 'showDelta', group: 'balance', path: ['balance', 'showDelta'], legacy: null, kind: 'switch', labelKey: 'showDelta', hintKey: 'showDeltaHint' },
 
+  // `providers.baseURL` в форме намеренно отсутствует: фактический адрес
+  // запросов берётся из `baseURL` маршрута в строке llm-pi-ai, а поле вводило
+  // в заблуждение. Ключ конфига сохранён для обратной совместимости.
+  { id: 'endpoints', group: 'providers', path: ['providers', 'endpoints'], legacy: null, kind: 'list', labelKey: 'endpoints', hintKey: 'endpointsHint' },
+  { id: 'retries', group: 'providers', path: ['providers', 'retries'], legacy: null, kind: 'number', min: 0, max: 10, step: 1, labelKey: 'retries', hintKey: 'retriesHint' },
+  { id: 'modelFallback', group: 'providers', path: ['providers', 'modelFallback'], legacy: null, kind: 'switch', labelKey: 'modelFallback', hintKey: 'modelFallbackHint' },
+
   { id: 'entryId', group: 'advanced', path: ['providers', 'entryId'], legacy: 'entryId', kind: 'text', labelKey: 'entryId', hintKey: 'entryIdHint' },
   { id: 'match', group: 'advanced', path: ['providers', 'match'], legacy: null, kind: 'list', labelKey: 'match', hintKey: 'matchHint' },
   { id: 'apiKeyEnv', group: 'advanced', path: ['providers', 'apiKeyEnv'], legacy: 'apiKeyEnv', kind: 'text', labelKey: 'apiKeyEnv', hintKey: 'apiKeyEnvHint' },
-  { id: 'baseURL', group: 'advanced', path: ['providers', 'baseURL'], legacy: 'baseURL', kind: 'text', labelKey: 'baseURL', hintKey: 'baseURLHint' },
   { id: 'timeoutMs', group: 'advanced', path: ['providers', 'timeoutMs'], legacy: 'timeoutMs', kind: 'number', min: 1, step: 1000, labelKey: 'timeoutMs', hintKey: 'timeoutMsHint' },
   { id: 'levelsCacheMinutes', group: 'advanced', path: ['catalog', 'levelsCacheMinutes'], legacy: 'levelsCacheMinutes', kind: 'number', min: 0, step: 10, labelKey: 'levelsCacheMinutes', hintKey: 'levelsCacheMinutesHint' },
 ]
@@ -87,6 +101,9 @@ export const DEFAULT_CONFIG = Object.freeze({
     entryId: 'llm-pi-ai',
     apiKeyEnv: 'CVC_DEEPSEEK_API_KEY',
     baseURL: 'https://ru.cheapvibecode.ru/v1',
+    endpoints: Object.freeze(['https://ru.cheapvibecode.ru/v1', 'https://cheapvibecode.ru/v1']),
+    retries: 5,
+    modelFallback: true,
     timeoutMs: 20000,
   }),
   catalog: Object.freeze({
@@ -321,6 +338,10 @@ export function validateDraft(draft) {
         errors.push({ field: field.id, code: 'errMinutes' })
         continue
       }
+      if (field.id === 'retries' && !Number.isInteger(number)) {
+        errors.push({ field: field.id, code: 'errInteger' })
+        continue
+      }
       const min = field.min === undefined ? -Infinity : field.min
       const max = field.max === undefined ? Infinity : field.max
       if (number < min || number > max) errors.push({ field: field.id, code: 'errNumber' })
@@ -328,15 +349,16 @@ export function validateDraft(draft) {
     }
     if (field.kind === 'list') {
       const list = coerceValue(field, value)
-      if (field.id === 'installerUrls' && list.some((item) => !isHttpUrl(item))) {
+      if ((field.id === 'installerUrls' || field.id === 'endpoints') && list.some((item) => !isHttpUrl(item))) {
         errors.push({ field: field.id, code: 'errUrl' })
       }
-      if (field.id === 'match' && list.length === 0) errors.push({ field: field.id, code: 'errEmpty' })
+      if ((field.id === 'match' || field.id === 'endpoints') && list.length === 0) {
+        errors.push({ field: field.id, code: 'errEmpty' })
+      }
       continue
     }
     if (field.kind === 'text') {
       const text = coerceValue(field, value)
-      if (field.id === 'baseURL' && !isHttpUrl(text)) errors.push({ field: field.id, code: 'errUrl' })
       if ((field.id === 'provider' || field.id === 'entryId') && text.trim() === '') {
         errors.push({ field: field.id, code: 'errEmpty' })
       }

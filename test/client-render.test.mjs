@@ -479,7 +479,17 @@ function makeFetch(routes) {
 function configFixture(overrides = {}) {
   return {
     features: { catalogSync: true, coefficients: true, balance: true, ...(overrides.features ?? {}) },
-    providers: { match: ['cheapvibecode.ru'], entryId: 'llm-pi-ai', apiKeyEnv: 'CVC_DEEPSEEK_API_KEY', baseURL: 'https://ru.cheapvibecode.ru/v1', timeoutMs: 20000, ...(overrides.providers ?? {}) },
+    providers: {
+      match: ['cheapvibecode.ru'],
+      entryId: 'llm-pi-ai',
+      apiKeyEnv: 'CVC_DEEPSEEK_API_KEY',
+      baseURL: 'https://ru.cheapvibecode.ru/v1',
+      endpoints: ['https://ru.cheapvibecode.ru/v1', 'https://cheapvibecode.ru/v1'],
+      retries: 5,
+      modelFallback: true,
+      timeoutMs: 20000,
+      ...(overrides.providers ?? {}),
+    },
     catalog: { provider: 'cheapvibecode', autoSync: true, intervalHours: 24, startupDelayMs: 5000, minModelRatio: 0.8, keepModels: [], installerUrls: ['https://ru.cheapvibecode.ru/idhw'], syncAllowlist: true, allowlistEntryId: 'subagent-model-selection-settings', levelsCacheMinutes: 360, ...(overrides.catalog ?? {}) },
     coefficients: { refreshMinutes: 10, showFast: true, ...(overrides.coefficients ?? {}) },
     balance: { refreshSeconds: 0, showDelta: true, ...(overrides.balance ?? {}) },
@@ -499,6 +509,16 @@ function stateResponse(overrides = {}) {
       lastRun: overrides.lastRun ?? null,
       patchPath: 'C:/Users/x/.dsh/profiles/desktop/cordis.patch.yml',
       rowId: 'cvc-catalog-sync',
+      endpoint: overrides.endpoint === undefined
+        ? {
+          provider: 'cheapvibecode',
+          currentBaseURL: 'https://ru.cheapvibecode.ru/v1',
+          endpoints: ['https://ru.cheapvibecode.ru/v1', 'https://cheapvibecode.ru/v1'],
+          retries: 5,
+        }
+        : overrides.endpoint,
+      lastBalance: overrides.lastBalance ?? null,
+      lastModelRequest: overrides.lastModelRequest ?? null,
     },
   }
 }
@@ -757,7 +777,7 @@ test('страница рендерится с загруженным состо
     assert.ok(text.includes(`cvc-catalog-sync.${key}`), `page shows ${key}`)
   }
   assert.ok(text.includes('C:/Users/x/.dsh/profiles/desktop/cordis.patch.yml'), 'patch path is rendered')
-  for (const group of ['features', 'catalog', 'coefficients', 'balance', 'advanced']) {
+  for (const group of ['features', 'catalog', 'coefficients', 'balance', 'providers', 'advanced', 'endpoint']) {
     assert.ok(findByProp(rendered.tree, 'data-group', group) !== null, `group ${group} is rendered`)
   }
   assert.equal(fieldControl(rendered.tree, 'provider').props.value, 'cheapvibecode')
@@ -951,6 +971,48 @@ test('конфиг 1.x показывает подсказку о миграци
   env.restore()
 })
 
+test('переключение домена не стирает подсказку о конфиге 1.x', async () => {
+  const env = await mountPlugin({
+    responses: [
+      stateResponse({ configShape: 'legacy' }),
+      echoSavedResponse(),
+      {
+        path: '/cvc/endpoint',
+        reuse: true,
+        factory: (init) => {
+          const config = configFixture()
+          return {
+            ok: true,
+            config,
+            features: config.features,
+            endpoint: {
+              provider: 'cheapvibecode',
+              currentBaseURL: JSON.parse(init.body).baseURL,
+              endpoints: config.providers.endpoints,
+              retries: 5,
+            },
+          }
+        },
+      },
+    ],
+  })
+  const section = findRegistration(env.registered, 'settings.section')
+  const rendered = renderRegistration(env, section, {})
+  assert.ok(textOf(rendered.tree).join(' ').includes('cvc-catalog-sync.legacyHint'))
+
+  findAll(rendered.tree, (node) => node.props?.['data-cvc'] === 'endpoint-button')[1].props.onClick()
+  await settle()
+
+  // Ответ переключения не несёт configShape: форма патча не менялась, значит и
+  // подсказка обязана остаться, иначе пользователь решит, что конфиг переехал.
+  assert.equal(env.store.getState().configShape, 'legacy')
+  assert.ok(textOf(rendered.tree).join(' ').includes('cvc-catalog-sync.legacyHint'))
+  assert.equal(env.store.getState().endpoint.currentBaseURL, 'https://cheapvibecode.ru/v1')
+  rendered.unmount()
+  env.stop()
+  env.restore()
+})
+
 test('блок на странице плагина рендерит ту же форму без большого описания', async () => {
   const env = await mountPlugin()
   const bundle = findRegistration(env.registered, 'plugins.bundle.config')
@@ -1049,6 +1111,147 @@ test('выключение коэффициентов снимает наблю�
   env.restore()
 })
 
+test('переключатель доменов рисует кнопку на каждый endpoint и отмечает текущий', async () => {
+  const env = await mountPlugin()
+  const section = findRegistration(env.registered, 'settings.section')
+  const rendered = renderRegistration(env, section, {})
+  const block = findByProp(rendered.tree, 'data-cvc', 'endpoint')
+  assert.ok(block !== null, 'блок переключателя доменов есть')
+  const buttons = findAll(rendered.tree, (node) => node.props?.['data-cvc'] === 'endpoint-button')
+  assert.deepEqual(buttons.map((node) => node.props['data-endpoint']), [
+    'https://ru.cheapvibecode.ru/v1',
+    'https://cheapvibecode.ru/v1',
+  ])
+  assert.deepEqual(buttons.map((node) => node.props['aria-pressed']), [true, false], 'текущий домен отмечен')
+  assert.deepEqual(buttons.map((node) => node.props.disabled), [true, false], 'текущий домен не переключается повторно')
+  assert.deepEqual(buttons.map((node) => node.props.title), [
+    'https://ru.cheapvibecode.ru/v1',
+    'https://cheapvibecode.ru/v1',
+  ], 'в подсказке полный адрес, в подписи — домен')
+  assert.ok(textOf(buttons[1]).join(' ').includes('cheapvibecode.ru'))
+  assert.ok(textOf(findByProp(rendered.tree, 'data-cvc', 'endpoint-current')).join(' ').includes('https://ru.cheapvibecode.ru/v1'))
+  rendered.unmount()
+  env.stop()
+  env.restore()
+})
+
+test('клик по домену шлёт POST /cvc/endpoint и обновляет текущий без «Сохранить»', async () => {
+  const env = await mountPlugin({
+    responses: [
+      stateResponse(),
+      echoSavedResponse(),
+      {
+        path: '/cvc/endpoint',
+        reuse: true,
+        factory: (init) => {
+          const config = configFixture()
+          return {
+            ok: true,
+            config,
+            features: config.features,
+            endpoint: {
+              provider: 'cheapvibecode',
+              currentBaseURL: JSON.parse(init.body).baseURL,
+              endpoints: config.providers.endpoints,
+              retries: 5,
+            },
+          }
+        },
+      },
+    ],
+  })
+  const section = findRegistration(env.registered, 'settings.section')
+  const rendered = renderRegistration(env, section, {})
+  const buttons = findAll(rendered.tree, (node) => node.props?.['data-cvc'] === 'endpoint-button')
+  buttons[1].props.onClick()
+  await settle()
+  const post = env.calls.find((call) => call.url === '/cvc/endpoint')
+  assert.ok(post !== undefined, 'запрос на переключение отправлен')
+  assert.equal(post.method, 'POST')
+  assert.deepEqual(JSON.parse(post.body), { baseURL: 'https://cheapvibecode.ru/v1' })
+  assert.equal(env.calls.filter((call) => call.method === 'PUT').length, 0, 'конфиг не сохранялся')
+  const after = findAll(rendered.tree, (node) => node.props?.['data-cvc'] === 'endpoint-button')
+  assert.deepEqual(after.map((node) => node.props['aria-pressed']), [false, true], 'текущий домен сменился')
+  const note = findByProp(rendered.tree, 'data-cvc', 'note')
+  assert.equal(note.props['data-kind'], 'ok')
+  assert.equal(env.store.getState().endpoint.currentBaseURL, 'https://cheapvibecode.ru/v1')
+  rendered.unmount()
+  env.stop()
+  env.restore()
+})
+
+test('отказ хоста при переключении домена показывается заметкой', async () => {
+  const env = await mountPlugin({
+    responses: [stateResponse(), echoSavedResponse(), { path: '/cvc/endpoint', status: 409, json: { error: 'provider route is ambiguous' } }],
+  })
+  const section = findRegistration(env.registered, 'settings.section')
+  const rendered = renderRegistration(env, section, {})
+  findAll(rendered.tree, (node) => node.props?.['data-cvc'] === 'endpoint-button')[1].props.onClick()
+  await settle()
+  const note = findByProp(rendered.tree, 'data-cvc', 'note')
+  assert.equal(note.props['data-kind'], 'error')
+  assert.ok(textOf(note).join(' ').includes('cvc-catalog-sync.errEndpoint'))
+  assert.ok(textOf(note).join(' ').includes('provider route is ambiguous'))
+  rendered.unmount()
+  env.stop()
+  env.restore()
+})
+
+test('без блока endpoint страница показывает нейтральную надпись, а не выдуманный домен', async () => {
+  const env = await mountPlugin({ responses: [stateResponse({ endpoint: { provider: 'cheapvibecode', currentBaseURL: '', endpoints: [], retries: 5 } })] })
+  const section = findRegistration(env.registered, 'settings.section')
+  const rendered = renderRegistration(env, section, {})
+  assert.ok(findByProp(rendered.tree, 'data-cvc', 'endpoint-none') !== null, 'списка доменов нет')
+  assert.ok(textOf(findByProp(rendered.tree, 'data-cvc', 'endpoint-current')).join(' ').includes('cvc-catalog-sync.endpointUnknown'))
+  rendered.unmount()
+  env.stop()
+  env.restore()
+})
+
+test('блок «Последние запросы» без данных показывает «нет данных»', async () => {
+  const env = await mountPlugin()
+  const section = findRegistration(env.registered, 'settings.section')
+  const rendered = renderRegistration(env, section, {})
+  const block = findByProp(rendered.tree, 'data-cvc', 'last-requests')
+  assert.ok(block !== null)
+  const text = textOf(block).join(' ')
+  assert.ok(text.includes('cvc-catalog-sync.lastRequests'))
+  assert.ok(text.includes('cvc-catalog-sync.noData'), 'домены не выдуманы')
+  rendered.unmount()
+  env.stop()
+  env.restore()
+})
+
+test('блок «Последние запросы» показывает домен каталога, баланса и запроса модели', async () => {
+  const env = await mountPlugin({
+    responses: [stateResponse({
+      lastRun: { action: 'apply', ok: true, endpointDomain: 'cheapvibecode.ru', endpointAttempts: 2, endpointFallback: true },
+      lastBalance: {
+        fetchedAt: '2026-12-16T10:00:00.000Z',
+        providers: [{ provider: 'cheapvibecode', displayName: 'CheapVibeCode', usedDomain: 'cheapvibecode.ru', fallback: true, attempts: 2, balanceUnits: 10, balanceError: '' }],
+      },
+      lastModelRequest: {
+        at: '2026-12-16T10:05:00.000Z',
+        configuredDomain: 'ru.cheapvibecode.ru',
+        usedDomain: 'cheapvibecode.ru',
+        fallback: true,
+        ok: true,
+        attempts: [{ domain: 'ru.cheapvibecode.ru', ok: false, error: 'UND_ERR_CONNECT_TIMEOUT' }, { domain: 'cheapvibecode.ru', ok: true }],
+      },
+    })],
+  })
+  const section = findRegistration(env.registered, 'settings.section')
+  const rendered = renderRegistration(env, section, {})
+  const text = textOf(findByProp(rendered.tree, 'data-cvc', 'last-requests')).join(' ')
+  assert.ok(text.includes('cheapvibecode.ru'), 'домен показан')
+  assert.ok(text.includes('cvc-catalog-sync.fallbackLabel'), 'признак фолбэка показан')
+  assert.ok(text.includes('2/6'), 'попытка N из M')
+  assert.ok(text.includes('UND_ERR_CONNECT_TIMEOUT') === false, 'код ошибки модели не дублируется в успешной строке')
+  rendered.unmount()
+  env.stop()
+  env.restore()
+})
+
 test('кнопка баланса рендерится при включённой функции', async () => {
   const env = await mountPlugin()
   const balance = findRegistration(env.registered, 'sidebar.footer.action', 'cvc-balance')
@@ -1089,7 +1292,21 @@ test('баланс выключен на старте — кнопки нет д
 test('панель баланса открывается, читает GET /cvc/balance и показывает остаток', async () => {
   const balanceBody = {
     fetchedAt: '2026-11-20T21:00:00.000Z',
-    providers: [{ provider: 'cheapvibecode', displayName: 'CheapVibeCode', baseURL: 'https://ru.cheapvibecode.ru/v1', apiKeyEnv: 'CVC_DEEPSEEK_API_KEY', keySet: true, balanceUnits: 1234.5, spentSinceLast: 12, balanceError: '' }],
+    providers: [{
+      provider: 'cheapvibecode',
+      displayName: 'CheapVibeCode',
+      baseURL: 'https://ru.cheapvibecode.ru/v1',
+      apiKeyEnv: 'CVC_DEEPSEEK_API_KEY',
+      keySet: true,
+      balanceUnits: 1234.5,
+      spentSinceLast: 12,
+      balanceError: '',
+      usedBaseURL: 'https://ru.cheapvibecode.ru',
+      usedDomain: 'ru.cheapvibecode.ru',
+      fallback: false,
+      attempts: 1,
+      attemptDomains: ['ru.cheapvibecode.ru'],
+    }],
   }
   const env = await mountPlugin({ responses: [stateResponse(), balanceResponse(balanceBody)] })
   const balance = findRegistration(env.registered, 'sidebar.footer.action', 'cvc-balance')
@@ -1106,6 +1323,83 @@ test('панель баланса открывается, читает GET /cvc/
   const dot = findByProp(rendered.tree, 'data-cvc', 'balance-dot')
   assert.equal(dot.props['data-state'], 'ok')
   assert.equal(panel.props['data-dragging'], false)
+  rendered.unmount()
+  env.stop()
+  env.restore()
+})
+
+test('панель баланса показывает ответивший домен и признак фолбэка', async () => {
+  const balanceBody = {
+    fetchedAt: '2026-11-20T21:00:00.000Z',
+    providers: [{
+      provider: 'cheapvibecode',
+      displayName: 'CheapVibeCode',
+      baseURL: 'https://ru.cheapvibecode.ru/v1',
+      apiKeyEnv: 'CVC_DEEPSEEK_API_KEY',
+      keySet: true,
+      balanceUnits: null,
+      spentSinceLast: null,
+      balanceError: 'timeout [ru.cheapvibecode.ru, cheapvibecode.ru]',
+      usedBaseURL: '',
+      usedDomain: '',
+      fallback: false,
+      attempts: 6,
+      attemptDomains: ['ru.cheapvibecode.ru', 'cheapvibecode.ru'],
+    }],
+  }
+  const env = await mountPlugin({ responses: [stateResponse(), balanceResponse(balanceBody)] })
+  const balance = findRegistration(env.registered, 'sidebar.footer.action', 'cvc-balance')
+  const rendered = renderRegistration(env, balance, {})
+  findByProp(rendered.tree, 'data-cvc', 'balance-toggle').props.onClick()
+  await settle()
+  const panel = findByProp(rendered.tree, 'data-cvc', 'balance-panel')
+  const text = textOf(panel).join(' ')
+  assert.ok(text.includes('cvc-catalog-sync.balanceTried'), 'список пробованных доменов показан')
+  assert.ok(text.includes('ru.cheapvibecode.ru') && text.includes('cheapvibecode.ru'), 'оба домена видны')
+  assert.equal(findByProp(rendered.tree, 'data-cvc', 'balance-domain'), null, 'ответившего домена нет')
+  rendered.unmount()
+  env.stop()
+  env.restore()
+})
+
+test('панель баланса показывает домен последнего запроса каталога из стора', async () => {
+  const balanceBody = {
+    fetchedAt: '2026-11-20T21:00:00.000Z',
+    providers: [{
+      provider: 'cheapvibecode',
+      displayName: 'CheapVibeCode',
+      baseURL: 'https://ru.cheapvibecode.ru/v1',
+      apiKeyEnv: 'CVC_DEEPSEEK_API_KEY',
+      keySet: true,
+      balanceUnits: 10,
+      spentSinceLast: null,
+      balanceError: '',
+      usedBaseURL: 'https://cheapvibecode.ru',
+      usedDomain: 'cheapvibecode.ru',
+      fallback: true,
+      attempts: 2,
+      attemptDomains: ['ru.cheapvibecode.ru', 'cheapvibecode.ru'],
+    }],
+  }
+  const lastRun = {
+    action: 'apply',
+    ok: true,
+    endpointDomain: 'cheapvibecode.ru',
+    endpointAttempts: 2,
+    endpointFallback: true,
+  }
+  const env = await mountPlugin({ responses: [stateResponse({ lastRun }), balanceResponse(balanceBody)] })
+  const balance = findRegistration(env.registered, 'sidebar.footer.action', 'cvc-balance')
+  const rendered = renderRegistration(env, balance, {})
+  findByProp(rendered.tree, 'data-cvc', 'balance-toggle').props.onClick()
+  await settle()
+  const domain = findByProp(rendered.tree, 'data-cvc', 'balance-domain')
+  assert.ok(domain !== undefined, 'строка ответившего домена есть')
+  assert.ok(textOf(domain).join(' ').includes('cheapvibecode.ru'))
+  assert.ok(textOf(domain).join(' ').includes('cvc-catalog-sync.balanceFallback'))
+  const catalog = findByProp(rendered.tree, 'data-cvc', 'balance-catalog-domain')
+  assert.ok(catalog !== undefined, 'домен каталога из стора показан')
+  assert.ok(textOf(catalog).join(' ').includes('cheapvibecode.ru'))
   rendered.unmount()
   env.stop()
   env.restore()

@@ -13,6 +13,164 @@ under one prefix.
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-16
+
+### English
+
+- **Domain failover for every plugin request.** CheapVibeCode serves two main
+  domains, `ru.cheapvibecode.ru` and `cheapvibecode.ru`, and either can fail on
+  its own: on 2026-12-16 the `ru` host was down at Cloudflare and every catalog,
+  coefficient and balance request died with
+  `Connect Timeout Error (attempted address: ru.cheapvibecode.ru:443)
+  (UND_ERR_CONNECT_TIMEOUT)`. The plugin now walks an ordered candidate list —
+  the route `baseURL` from the profile patch first, then `providers.endpoints` —
+  and repeats only network and temporary failures (`network`, `timeout`, HTTP
+  502/503/504/520–530). Cancellations, 401/403, other 4xx, malformed JSON and
+  configuration errors are rethrown immediately. The budget is `1 + retries`
+  attempts and an external `AbortSignal` stops the walk at once. The stored
+  `baseURL` of the route is never rewritten by a fallback; the substitution lives
+  inside a single request.
+- **New settings:** `providers.endpoints` (string list, default
+  `["https://ru.cheapvibecode.ru/v1", "https://cheapvibecode.ru/v1"]`),
+  `providers.retries` (integer 0–10, default 5, meaning additional attempts) and
+  `providers.modelFallback` (boolean, default `true`). All three are `.volatile()`,
+  so editing them does not restart the plugin. The misleading `providers.baseURL`
+  field is gone from the settings form — the real endpoint has always come from
+  the route in `llm-pi-ai`, not from the plugin config. The key stays readable
+  and writable for compatibility.
+- **One-click endpoint switch.** `POST /cvc/endpoint` with `{ baseURL }` writes
+  that address into `providers[catalog.provider].baseURL` of the `llm-pi-ai` row
+  through `configEditor.edit()`, keeping every other field, every other route and
+  the file comments. The address must be present in `providers.endpoints`,
+  otherwise `400`; a missing or ambiguous row or route gives `409`. The catalog
+  cache is dropped, so the next request goes to the new domain. The settings page
+  renders one button per endpoint (hostname as the label, full URL as the
+  tooltip), marks the current one and switches without pressing Save.
+- **The domain that actually answered is now visible.** The balance rows carry
+  `usedDomain`, `usedBaseURL`, `fallback`, `attempts` and `attemptDomains`; the
+  catalog run result carries `endpointDomain`, `endpointAttempts` and
+  `endpointFallback`; `GET /cvc/state` adds `endpoint`, `lastBalance` and
+  `lastModelRequest`. The balance panel and the settings page show which domain
+  answered and which ones were tried — never the configured address as if it had
+  worked. Opening the page does not spend a balance request: `lastBalance` is the
+  reading the panel already took.
+- **Installer URLs survive a dead domain too.** Each path in
+  `catalog.installerUrls` is mirrored onto every candidate origin, so the
+  reasoning-level map is still fetched when the `ru` host is down. The walk is
+  domain-major and starts with the domain the route currently uses, so after a
+  manual endpoint switch the live domain is tried first rather than the `ru` one
+  that `installerUrls` happens to list. `levelsSource` reports the URL that
+  actually answered.
+- **The catalog tool no longer aborts before the failover finishes.**
+  `cvc_catalog` had a 90 s timeout, while the failover budget alone is up to
+  `(1 + retries) × timeoutMs` = 120 s for the catalog plus 180 s for the level
+  map with the defaults. DSH cut the run off and the agent got a cancellation
+  instead of a result. The timeout is now `TOOL_TIMEOUT_MS` (600 s), which covers
+  the worst case and leaves room for the patch write.
+- **Both write routes answer with fresh state.** `PUT /cvc/config` now also
+  returns `configShape`, `endpoint`, `lastBalance` and `lastModelRequest`, so
+  saving a changed `providers.endpoints` updates the switcher buttons without a
+  page reload. The client store keeps `configShape` from the previous state when
+  an answer does not carry it: switching the domain does not touch the plugin
+  row, and dropping the 1.x migration hint would have been a lie. Reading the
+  balance from the panel now also fills `state.lastBalance`, so the **Last
+  requests** block shows the answering domain right after a manual refresh.
+- **Experimental: model-request interception** (`providers.modelFallback`). The
+  plugin wraps `globalThis.fetch`, because `dsh-llm-pi-ai` builds its OpenAI
+  client with `fetch: undefined` and the SDK therefore takes the global one. The
+  wrapper only touches inference requests to CVC hosts — the path must end with
+  `/chat/completions`, `/responses` or `/messages` — and only retries
+  connection-phase failures (`UND_ERR_CONNECT_TIMEOUT`, `ECONNREFUSED`,
+  `ENOTFOUND`, `EAI_AGAIN`, `ENETUNREACH`, `EHOSTUNREACH`, `ETIMEDOUT`, searched
+  along the `cause` chain), moving the request onto the next candidate's base:
+  the matched `origin` plus base path is replaced wholesale, so an endpoint such
+  as `https://host/custom/v1` keeps its prefix, and only the origin is swapped
+  when no base matches. HTTP responses, mid-stream errors and aborted signals are
+  passed through untouched, bodies that cannot be replayed (`ReadableStream`,
+  async iterables) are sent once, and the wrapper is removed when the flag is
+  turned off or the plugin stops. `fallback` in the report is only true when the
+  domain actually changed. Every install captures its own neighbour in the chain,
+  so a wrapper another plugin kept a reference to stays a transparent
+  pass-through after our removal instead of recursing into itself. It does not
+  replace the built-in DSH retry.
+
+### Русский
+
+- **Обход доменов для всех запросов плагина.** У CheapVibeCode два основных
+  домена — `ru.cheapvibecode.ru` и `cheapvibecode.ru`, и любой из них может лечь
+  независимо: 2026-12-16 `ru`-хост не отвечал на стороне Cloudflare, и каждый
+  запрос каталога, коэффициентов и баланса обрывался с
+  `Connect Timeout Error (attempted address: ru.cheapvibecode.ru:443)
+  (UND_ERR_CONNECT_TIMEOUT)`. Теперь плагин обходит упорядоченный список
+  кандидатов — сначала `baseURL` маршрута из профильного патча, затем
+  `providers.endpoints` — и повторяет только сетевые и временные сбои (`network`,
+  `timeout`, HTTP 502/503/504/520–530). Отмена, 401/403, прочие 4xx, битый JSON и
+  ошибки конфигурации пробрасываются сразу. Бюджет — `1 + retries` попыток,
+  внешний `AbortSignal` прекращает обход немедленно. Сохранённый `baseURL`
+  маршрута фолбэком не переписывается: подмена живёт внутри одного запроса.
+- **Новые настройки:** `providers.endpoints` (список адресов, по умолчанию
+  `["https://ru.cheapvibecode.ru/v1", "https://cheapvibecode.ru/v1"]`),
+  `providers.retries` (целое 0–10, по умолчанию 5 — число дополнительных
+  попыток) и `providers.modelFallback` (булево, по умолчанию `true`). Все три
+  поля `.volatile()`, поэтому их правка не перезапускает плагин. Вводящее в
+  заблуждение поле `providers.baseURL` убрано из формы настроек: фактический
+  адрес всегда брался из маршрута в `llm-pi-ai`, а не из конфига плагина. Сам ключ
+  остался читаемым и записываемым для совместимости.
+- **Переключение ендпоинта одним кликом.** `POST /cvc/endpoint` с телом
+  `{ baseURL }` пишет этот адрес в `providers[catalog.provider].baseURL` строки
+  `llm-pi-ai` через `configEditor.edit()`, сохраняя остальные поля, чужие
+  маршруты и комментарии файла. Адрес обязан присутствовать в
+  `providers.endpoints`, иначе `400`; отсутствующая или неоднозначная строка либо
+  маршрут дают `409`. Кэш каталога сбрасывается, и следующий запрос идёт на новый
+  домен. Страница настроек рисует по кнопке на домен (подпись — hostname,
+  подсказка — полный адрес), отмечает текущий и переключает без «Сохранить».
+- **Видно, какой домен реально ответил.** Строки баланса несут `usedDomain`,
+  `usedBaseURL`, `fallback`, `attempts` и `attemptDomains`; итог прогона каталога
+  — `endpointDomain`, `endpointAttempts` и `endpointFallback`; `GET /cvc/state`
+  добавляет `endpoint`, `lastBalance` и `lastModelRequest`. Панель баланса и
+  страница настроек показывают ответивший домен и список пробованных — и никогда
+  не выдают сконфигурированный адрес за сработавший. Открытие страницы не тратит
+  запрос баланса: `lastBalance` — это уже снятый панелью замер.
+- **Адреса установщиков тоже переживают падение домена.** Каждый путь из
+  `catalog.installerUrls` зеркалится на все origin-кандидаты, поэтому карта
+  уровней reasoning читается и при лежащем `ru`-хосте. Обход идёт по доменам и
+  начинается с домена, который маршрут использует сейчас, поэтому после ручного
+  переключения первым пробуется живой домен, а не `ru`, просто перечисленный в
+  `installerUrls`. `levelsSource` сообщает фактически ответивший URL.
+- **Инструмент каталога больше не обрывается раньше конца фолбэка.** У
+  `cvc_catalog` был таймаут 90 с, хотя один бюджет фолбэка с умолчаниями — это до
+  `(1 + retries) × timeoutMs` = 120 с на каталог плюс 180 с на карту уровней. DSH
+  обрывал прогон, и агент получал отмену вместо результата. Теперь таймаут —
+  `TOOL_TIMEOUT_MS` (600 с): он покрывает худший случай и оставляет место на
+  запись патча.
+- **Оба пишущих маршрута отвечают свежим состоянием.** `PUT /cvc/config` теперь
+  возвращает ещё `configShape`, `endpoint`, `lastBalance` и `lastModelRequest`,
+  поэтому сохранение изменённого `providers.endpoints` обновляет кнопки
+  переключателя без перезагрузки страницы. Клиентский стор сохраняет
+  `configShape` из прежнего состояния, если ответ его не прислал: переключение
+  домена строку плагина не трогает, и потерянная подсказка про миграцию с 1.x
+  была бы обманом. Чтение баланса из панели теперь тоже заполняет
+  `state.lastBalance`, поэтому блок **Последние запросы** показывает ответивший
+  домен сразу после ручного обновления.
+- **Экспериментально: перехват запросов к модели** (`providers.modelFallback`).
+  Плагин подменяет `globalThis.fetch`, потому что `dsh-llm-pi-ai` создаёт клиент
+  OpenAI с `fetch: undefined`, и SDK берёт глобальную функцию. Обёртка трогает
+  только inference-запросы к хостам CVC — путь обязан заканчиваться на
+  `/chat/completions`, `/responses` или `/messages` — и повторяет только сбои фазы
+  установления соединения (`UND_ERR_CONNECT_TIMEOUT`, `ECONNREFUSED`, `ENOTFOUND`,
+  `EAI_AGAIN`, `ENETUNREACH`, `EHOSTUNREACH`, `ETIMEDOUT`; код ищется по цепочке
+  `cause`), перенося запрос на базу следующего кандидата: совпавший `origin` вместе
+  с базовым путём заменяется целиком, поэтому endpoint вида
+  `https://host/custom/v1` не теряет префикс, а при неопознанной базе подменяется
+  только origin. HTTP-ответы, ошибки в середине стрима и отмена сигнала проходят
+  насквозь, непереотправляемые тела (`ReadableStream`, async-итераторы)
+  отправляются один раз, а обёртка снимается при выключении флага и при остановке
+  плагина. `fallback` в отчёте равен true только если домен действительно
+  сменился. Каждая установка захватывает своего соседа по цепочке, поэтому
+  обёртка, ссылку на которую сохранил чужой плагин, после нашего снятия остаётся
+  прозрачной передачей дальше и не зацикливается на себе. Штатный ретрай DSH она
+  не заменяет.
+
 ## [2.0.7] - 2026-12-13
 
 ### English
@@ -362,7 +520,8 @@ First public release.
   linearly, slash trimming no longer uses a regular expression, and the settings
   routes were narrowed to the ones the page needs.
 
-[Unreleased]: https://github.com/mikel38487/cvc-catalog-sync-plugin/compare/v2.0.7...HEAD
+[Unreleased]: https://github.com/mikel38487/cvc-catalog-sync-plugin/compare/v2.1.0...HEAD
+[2.1.0]: https://github.com/mikel38487/cvc-catalog-sync-plugin/compare/v2.0.7...v2.1.0
 [2.0.7]: https://github.com/mikel38487/cvc-catalog-sync-plugin/compare/v2.0.6...v2.0.7
 [2.0.6]: https://github.com/mikel38487/cvc-catalog-sync-plugin/compare/v2.0.5...v2.0.6
 [2.0.5]: https://github.com/mikel38487/cvc-catalog-sync-plugin/compare/v2.0.4...v2.0.5

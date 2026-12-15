@@ -51,9 +51,18 @@ export function BalanceWidget({ store, t }) {
   const [error, setError] = React.useState('')
   const [pos, setPos] = React.useState(() => loadPos(globalThis.localStorage))
   const [dragging, setDragging] = React.useState(false)
+  // Состояние хоста нужно только ради домена последнего запроса каталога:
+  // снимок баланса его не знает, а панель без него не покажет источник моделей.
+  const [host, setHost] = React.useState(() => (typeof store?.getState === 'function' ? store.getState() : null))
 
   const nodeRef = React.useRef(null)
   const dragRef = React.useRef(null)
+
+  React.useEffect(() => {
+    if (typeof store?.subscribe !== 'function') return undefined
+    const off = store.subscribe((next) => setHost(next))
+    return () => off()
+  }, [store])
 
   const load = React.useCallback(async () => {
     setBusy(true)
@@ -243,6 +252,20 @@ export function BalanceWidget({ store, t }) {
     rows.push(h('div', { className: 'cvc2-bal-muted', key: 'none' }, t('balanceNone')))
   }
 
+  // Домен последнего запроса каталога/моделей: приходит из стора, а не из
+  // снимка баланса. Пустое значение — прогона ещё не было, строку не рисуем.
+  const lastRun = host?.lastRun !== null && typeof host?.lastRun === 'object' ? host.lastRun : host?.status
+  const catalogDomain = typeof lastRun?.endpointDomain === 'string' ? lastRun.endpointDomain : ''
+  if (catalogDomain.length > 0) {
+    rows.push(h('div', {
+      className: 'cvc2-bal-row cvc2-bal-muted',
+      key: 'catalog-domain',
+      'data-cvc': 'balance-catalog-domain',
+    },
+    h('span', null, t('balanceCatalogDomain')),
+    h('span', null, `${catalogDomain}${lastRun?.endpointFallback === true ? ` · ${t('balanceFallback')}` : ''}`)))
+  }
+
   providers.forEach((provider, index) => {
     const card = []
     card.push(h('div', { className: 'cvc2-bal-row', key: 'name' },
@@ -253,6 +276,20 @@ export function BalanceWidget({ store, t }) {
       card.push(h('div', { className: 'cvc2-bal-row cvc2-bal-muted', key: 'url' },
         h('span', null, provider.baseURL),
         h('span', null, provider?.keySet === true ? `${provider?.apiKeyEnv ?? ''} ✓` : t('balanceKeyMissing')),
+      ))
+    }
+    // Фактически ответивший домен: сконфигурированный адрес выше — это план,
+    // а эта строка — факт. При фолбэке видно и то, что домен не основной.
+    const usedDomain = typeof provider?.usedDomain === 'string' ? provider.usedDomain : ''
+    if (usedDomain.length > 0) {
+      const attempts = Number.isInteger(provider?.attempts) ? provider.attempts : 0
+      const details = [
+        provider?.fallback === true ? t('balanceFallback') : '',
+        attempts > 1 ? `${t('balanceAttempts')}: ${attempts}` : '',
+      ].filter(Boolean).join(' · ')
+      card.push(h('div', { className: 'cvc2-bal-row', key: 'used', 'data-cvc': 'balance-domain' },
+        h('span', null, t('balanceDomain')),
+        h('span', { className: 'cvc2-bal-domain' }, `${usedDomain}${details.length > 0 ? ` (${details})` : ''}`),
       ))
     }
     if (provider?.balanceUnits !== null && provider?.balanceUnits !== undefined) {
@@ -269,6 +306,13 @@ export function BalanceWidget({ store, t }) {
     }
     if (provider?.balanceError) {
       card.push(h('div', { className: 'cvc2-bal-msg cvc2-bal-bad', key: 'be' }, String(provider.balanceError)))
+      const tried = Array.isArray(provider?.attemptDomains) ? provider.attemptDomains : []
+      if (tried.length > 0) {
+        card.push(h('div', { className: 'cvc2-bal-row cvc2-bal-muted', key: 'tried', 'data-cvc': 'balance-tried' },
+          h('span', null, t('balanceTried')),
+          h('span', null, tried.join(', ')),
+        ))
+      }
     }
     rows.push(h('div', { className: 'cvc2-bal-card', key: `card-${index}`, 'data-cvc': 'balance-card' }, card))
   })

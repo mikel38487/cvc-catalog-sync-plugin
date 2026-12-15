@@ -4,9 +4,12 @@
  * Источники — маршруты хост-половины под префиксом `/cvc`:
  *
  * - `GET /cvc/state` — `{version, features, config, configShape, status, lastRun,
- *   patchPath, rowId}`; единственный источник начальной загрузки;
+ *   patchPath, rowId, endpoint, lastBalance, lastModelRequest}`; единственный
+ *   источник начальной загрузки;
  * - `PUT /cvc/config` — `{config}`; ответ `{ok, config, features}` обновляет
- *   стор без дополнительного запроса.
+ *   стор без дополнительного запроса;
+ * - `POST /cvc/endpoint` — `{baseURL}`; переключает домен маршрута CVC, ответ
+ *   той же формы плюс свежий блок `endpoint`.
  *
  * Подписки синхронные и возвращают отписку: поверхности (бейджи, кнопка
  * баланса) должны снимать свои регистрации из `ctx.effect`.
@@ -34,6 +37,68 @@ export function initialState() {
     lastRun: null,
     patchPath: '',
     rowId: '',
+    // Домены и последние запросы: до ответа хоста данных нет, и страница
+    // показывает нейтральную надпись вместо выдуманного домена.
+    endpoint: null,
+    lastBalance: null,
+    lastModelRequest: null,
+  }
+}
+
+/**
+ * Разобрать блок переключателя доменов из ответа хоста.
+ *
+ * @param {unknown} value - поле `endpoint`.
+ * @param {object | null} [previous] - прежнее значение.
+ * @returns {object | null} нормализованный блок или `null`.
+ */
+export function readEndpoint(value, previous = null) {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return previous ?? null
+  const source = /** @type {any} */ (value)
+  return {
+    provider: typeof source.provider === 'string' ? source.provider : '',
+    currentBaseURL: typeof source.currentBaseURL === 'string' ? source.currentBaseURL : '',
+    endpoints: Array.isArray(source.endpoints)
+      ? source.endpoints.filter((item) => typeof item === 'string' && item.trim().length > 0)
+      : [],
+    retries: Number.isFinite(source.retries) ? source.retries : 0,
+  }
+}
+
+/** Объект ответа или прежнее значение: диагностика не обязана присутствовать. */
+function objectOrNull(value, previous = null) {
+  if (value !== null && typeof value === 'object' && !Array.isArray(value)) return value
+  return previous ?? null
+}
+
+/**
+ * Разобрать снимок баланса в форму блока «Последние запросы».
+ *
+ * Разбор нужен двум источникам сразу: полю `lastBalance` из `GET /cvc/state` и
+ * ответу `GET /cvc/balance` после ручного обновления. Строки приводятся к тому
+ * подмножеству, которое показывает страница, поэтому панель баланса и блок
+ * последних запросов не могут разойтись по составу полей, а служебные
+ * `baseURL` и `apiKeyEnv` в состояние страницы не попадают.
+ *
+ * @param {unknown} value - `{fetchedAt, providers}` или поле `lastBalance`.
+ * @param {object | null} [previous] - прежнее значение.
+ * @returns {object | null} снимок или `null`, если данных нет.
+ */
+export function readLastBalance(value, previous = null) {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return previous ?? null
+  const source = /** @type {any} */ (value)
+  const rows = Array.isArray(source.providers) ? source.providers : []
+  return {
+    fetchedAt: typeof source.fetchedAt === 'string' ? source.fetchedAt : '',
+    providers: rows.map((row) => ({
+      provider: typeof row?.provider === 'string' ? row.provider : '',
+      displayName: typeof row?.displayName === 'string' ? row.displayName : '',
+      usedDomain: typeof row?.usedDomain === 'string' ? row.usedDomain : '',
+      fallback: row?.fallback === true,
+      attempts: Number.isInteger(row?.attempts) ? row.attempts : 0,
+      balanceUnits: typeof row?.balanceUnits === 'number' && Number.isFinite(row.balanceUnits) ? row.balanceUnits : null,
+      balanceError: typeof row?.balanceError === 'string' ? row.balanceError : '',
+    })),
   }
 }
 
@@ -66,14 +131,23 @@ export function applyState(payload, previous) {
     lastRun: lastRun ?? previous?.lastRun ?? null,
     patchPath: typeof body.patchPath === 'string' ? body.patchPath : '',
     rowId: typeof body.rowId === 'string' ? body.rowId : '',
+    endpoint: readEndpoint(body.endpoint, previous?.endpoint),
+    lastBalance: readLastBalance(body.lastBalance, previous?.lastBalance),
+    lastModelRequest: objectOrNull(body.lastModelRequest, previous?.lastModelRequest),
   }
 }
 
 /**
- * Разобрать ответ `PUT /cvc/config`.
+ * Разобрать ответ `PUT /cvc/config` и `POST /cvc/endpoint`.
  *
  * Хост присылает действующий конфиг после нормализации, поэтому стор берёт его,
- * а не черновик формы: иначе форма и хост разошлись бы молча.
+ * а не черновик формы: иначе форма и хост разошлись бы молча. Ответ несёт и
+ * свежий блок `endpoint` — он становится текущим доменом кнопок без повторного
+ * `GET /cvc/state`, что важно после правки `providers.endpoints`.
+ *
+ * `configShape` меняется только когда хост его явно прислал: ответ
+ * переключателя домена форму патча не меняет, и потерянная подсказка про legacy
+ * заставила бы пользователя думать, что конфиг уже переехал на группы 2.x.
  *
  * @param {unknown} payload - тело ответа.
  * @param {object} previous - прежнее состояние.
@@ -88,7 +162,10 @@ export function applySaved(payload, previous) {
     error: '',
     config,
     features: readFeatures(body.features, config),
-    configShape: 'v2',
+    configShape: body.configShape === 'legacy' || body.configShape === 'v2' ? body.configShape : previous.configShape,
+    endpoint: readEndpoint(body.endpoint, previous.endpoint),
+    lastBalance: readLastBalance(body.lastBalance, previous.lastBalance),
+    lastModelRequest: objectOrNull(body.lastModelRequest, previous.lastModelRequest),
   }
 }
 
@@ -276,6 +353,22 @@ export function createStore(options = {}) {
     },
 
     /**
+     * Переключить домен CheapVibeCode одной кнопкой.
+     *
+     * Хост пишет `baseURL` маршрута в профильный патч и отвечает свежим
+     * состоянием, поэтому второй запрос не нужен: кнопки сразу показывают
+     * новый текущий домен.
+     *
+     * @param {string} baseURL - адрес из `providers.endpoints`.
+     * @returns {Promise<object>} новое состояние.
+     */
+    async setEndpoint(baseURL) {
+      const payload = await call('POST', '/endpoint', { baseURL })
+      commit(applySaved(payload, state))
+      return state
+    },
+
+    /**
      * Запустить прогон каталога.
      *
      * Ответ прогона сразу становится `lastRun`: страница не должна ждать
@@ -306,10 +399,18 @@ export function createStore(options = {}) {
     /**
      * Прочитать баланс.
      *
+     * Успешный ответ сразу попадает в `state.lastBalance`: блок «Последние
+     * запросы» на странице настроек должен показывать домен, который ответил,
+     * без отдельного `GET /cvc/state`. Неудача прежний снимок не затирает.
+     *
      * @returns {Promise<{ok: boolean, status: number, body: any, error: string}>} результат.
      */
     async balance() {
-      return readRoute(fetchImpl, '/balance', options.prefix ?? API_PREFIX)
+      const result = await readRoute(fetchImpl, '/balance', options.prefix ?? API_PREFIX)
+      if (result.ok === true) {
+        commit({ ...state, lastBalance: readLastBalance(result.body, state.lastBalance) })
+      }
+      return result
     },
   }
   return store

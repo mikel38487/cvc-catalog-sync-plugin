@@ -36,6 +36,10 @@ lib/providers.js             resolveRoutes(ctx, cfg) -> CVC routes on the
                              llm-pi-ai row; resolveKey(ctx, ref)
 lib/cvc-api.js               fetchModels, fetchBalance, fetchLevels; timeouts,
                              error mapping, no key in messages
+lib/fallback.js              endpointCandidates, withEndpointFallback,
+                             mirrorInstallerUrls; the endpoint report
+lib/model-fallback.js        experimental globalThis.fetch wrapper that retries
+                             model requests on the next CVC domain
 lib/cache.js                 createCatalogCache({ client, ttlMs, now });
                              get / peek / clear
 lib/catalog-build.js         buildModels(catalog, levels, options): pure logic
@@ -47,16 +51,20 @@ lib/balance.js               snapshot, spend delta, GET /cvc/balance,
                              the cvc_balance tool
 lib/http.js                  JSON helpers, 64 KB body limit, DSH authorization,
                              prefix route registration
-lib/state.js                 GET /cvc/state, PUT /cvc/config, lastRun/status
+lib/state.js                 GET /cvc/state, PUT /cvc/config,
+                             POST /cvc/endpoint, lastRun/status
 lib/CONTRACT.js              the frozen contract the three feature modules and
                              the client follow (documentation in code)
 client.js                    compiled browser bundle (never edited by hand)
 src/client/index.js          apply() of the browser half: locale, styles,
                              feature toggles, slot registrations
-src/client/store.js          {features, config, status, lastRun}; initial load
-                             from GET /cvc/state; subscribe / refresh / save / run
+src/client/store.js          {features, config, status, lastRun, endpoint,
+                             lastBalance, lastModelRequest}; initial load from
+                             GET /cvc/state; subscribe / refresh / save /
+                             setEndpoint / run
 src/client/settings.js       the settings page (React): switches, groups,
-                             buttons, last-run block
+                             buttons, the endpoint switcher, last-run and
+                             last-requests blocks
 src/client/config-form.js    pure form model: field paths, defaults, drafts,
                              v1 -> v2 reading, validation
 src/client/coefficients.js   DOM observer and the ×N badges
@@ -114,6 +122,9 @@ The schema has five groups. Defaults:
 | | `entryId` | `'llm-pi-ai'` | patch row that owns the provider routes |
 | | `apiKeyEnv` | `'CVC_DEEPSEEK_API_KEY'` | fallback credential name |
 | | `baseURL` | `'https://ru.cheapvibecode.ru/v1'` | retained for configuration compatibility; requests use the selected route's `baseURL` |
+| | `endpoints` | `['https://ru.cheapvibecode.ru/v1', 'https://cheapvibecode.ru/v1']` | failover order after the route's own `baseURL` |
+| | `retries` | `5` | additional attempts, integer `0..10`, so up to `1 + retries` per request |
+| | `modelFallback` | `true` | experimental interception of model-request connection failures |
 | | `timeoutMs` | `20000` | per-request timeout |
 | `catalog` | `provider` | `'cheapvibecode'` | route key whose `models` are written |
 | | `autoSync` | `true` | startup run plus interval runs |
@@ -245,34 +256,61 @@ Rules the HTTP layer and `lib/cvc-api.js` keep everywhere:
 | --- | --- | --- |
 | `fetchModels({ baseURL, key, timeoutMs })` | `GET {baseURL}/models` | the model list, from `{ data: [...] }` or a bare array; rows without a string `id` are dropped |
 | `fetchBalance({ baseURL, key, timeoutMs })` | `GET {apiRoot}/v1/balance` | `{ units }` from `token_balance` |
-| `fetchLevels({ urls, timeoutMs })` | `GET <installerUrl>`, no key, each URL in turn | the `reasoningLevels` map and the URL that answered |
+| `fetchLevels({ urls, retries, timeoutMs })` | `GET <installerUrl>`, no key, each URL in turn, then up to `retries` more attempts round-robin | the `reasoningLevels` map, the URL that answered and the attempt count |
 
 The installer is tried in the order of `catalog.installerUrls`, and the first one
-that answers with a parseable map wins. If none does, the error lists, per URL,
-whether it timed out, failed at the network, answered a non-2xx status, returned an
-unreadable body, or carried no `reasoningLevels` literal.
+that answers with a parseable map wins. `lib/catalog-sync.js` mirrors every
+installer path onto each candidate origin before the call, so a dead `ru` host
+does not also mean a missing level map. The order is domain-major and starts with
+`endpointCandidates(route.baseURL, providers.endpoints)`: all installer paths on
+the domain the route currently uses, then all of them on the next one. After a
+manual endpoint switch the working domain is therefore tried first, not the `ru`
+one that `installerUrls` happens to list. If nothing answers, the error lists, per
+URL, whether it timed out, failed at the network, answered a non-2xx status,
+returned an unreadable body, or carried no `reasoningLevels` literal.
 
 `apiRoot(baseURL)` strips a trailing `/v1`, because a route is configured with the
 OpenAI-compatible base (`…/v1`) while the balance endpoint lives one level up.
 `redact(text, secret)` replaces the key with `***` in every message that can carry
 provider text.
 
+Neither function walks the domains itself. `lib/fallback.js` owns that:
+`withEndpointFallback({ configuredBaseURL, endpoints, retries, signal, secret, run })`
+calls `run(baseURL, attempt)` until it succeeds or the budget of `1 + retries` is
+spent, and returns `{ value, report }`. On failure it rethrows the last error with
+a non-enumerable `endpointReport` property, so `code` and `status` survive. Only
+`network`, `timeout` and HTTP 502/503/504/520–530 are retried; an aborted signal
+stops the walk. The report is
+`{ configuredBaseURL, usedBaseURL, usedDomain, fallback, attempts: [{baseURL,
+domain, ok, code?, status?, error?}] }` and carries no key and no upstream body.
+
 ## The route contract
 
 | Method | Path | Body | Answer |
 | --- | --- | --- | --- |
-| `GET` | `/cvc/state` | — | `{version, features, config, configShape, status, lastRun, patchPath, rowId}` |
-| `PUT` | `/cvc/config` | `{config}` | `{ok, config, features}`, or `400` with `fields` |
+| `GET` | `/cvc/state` | — | `{version, features, config, configShape, status, lastRun, patchPath, rowId, endpoint, lastBalance, lastModelRequest}` |
+| `PUT` | `/cvc/config` | `{config}` | `{ok, config, features, configShape, endpoint, lastBalance, lastModelRequest}`, or `400` with `fields` |
+| `POST` | `/cvc/endpoint` | `{baseURL}` | `{ok, config, features, endpoint, lastBalance, lastModelRequest}`; `400` when the address is not in `providers.endpoints`, `409` when the row or the route is missing or ambiguous |
 | `POST` | `/cvc/run` | `{action: 'plan' \| 'apply', force?}` | the run result |
 | `GET` | `/cvc/coefficients` | — | `{models: [{id, displayName, multiplier, fastMultiplier, contextWindow}], providers, fetchedAt, stale}` |
-| `GET` | `/cvc/balance` | — | `{providers: [{provider, displayName, baseURL, apiKeyEnv, keySet, balanceUnits, spentSinceLast, balanceError}], fetchedAt}` |
+| `GET` | `/cvc/balance` | — | `{providers: [{provider, displayName, baseURL, apiKeyEnv, keySet, balanceUnits, spentSinceLast, balanceError, usedBaseURL, usedDomain, fallback, attempts, attemptDomains}], fetchedAt}` |
 | `GET` | `/cvc/health` | — | `{ok, version}` |
 
+`endpoint` is `{provider, currentBaseURL, endpoints, retries}` and
+`currentBaseURL` is read from the profile patch, not from `providers.baseURL`.
+`lastBalance` is the snapshot the balance function already took
+(`lib/balance.js#lastBalanceSnapshot`) or `null`; reading `/cvc/state` never
+spends a balance request. `lastModelRequest` is the report of the last
+intercepted model request from `lib/model-fallback.js`, or `null`.
+
 `PUT /cvc/config` writes the plugin row; `POST /cvc/run` writes models and the
-allowlist only for `apply`. Both use `ctx.configEditor.edit()`. The profile
+allowlist only for `apply`; `POST /cvc/endpoint` writes one `baseURL` of the
+`catalog.provider` route. All three use `ctx.configEditor.edit()`. The profile
 override replaces the row config rather than merging with the bundle config.
 Saving the defaults removes the override and restores the inherited config.
 A successful `PUT` returns the configuration running after Loader reconciliation.
+A successful endpoint switch drops the catalog cache, because `cacheFor` keys the
+cache on the target's `baseURL` and the next read must go to the new domain.
 If the plugin reloads while saving, refresh the settings after `409` to see
 what is active; do not assume the write was undone.
 
@@ -327,6 +365,13 @@ The `cvc_catalog` tool exposes `status`, `plan` and `apply`; `status` answers
 from the in-process last-run record and does not touch the network. The tool is
 registered only while catalog sync is mounted, so with the function off it is not
 in the tool list at all.
+
+Its `timeoutMs` is `TOOL_TIMEOUT_MS` (600 s), not the per-request timeout: DSH
+aborts `execute` by this number, so it has to cover the whole failover budget.
+With the defaults (`timeoutMs` 20 s, `retries` 5, two domains, two installers) the
+worst case is 120 s for the catalog plus 180 s for the level map. The previous
+90 s cut the run off before the failover could reach a live domain, and the agent
+got a cancellation instead of a result.
 
 ## Coefficients
 
@@ -463,6 +508,8 @@ failure names the layer that broke:
 | `config.test.mjs` | schema defaults, v1 -> v2 normalisation, rejected values, defaults matching the schema |
 | `providers.test.mjs` | route lookup by `baseURL`, field precedence, no route found |
 | `cvc-api.test.mjs` | the provider client: addresses, timeouts, 401/403, broken JSON, the key never appearing in an error |
+| `fallback.test.mjs` | candidate order, retryable classification, the attempt budget, abort, the report, no key in it, installer mirrors |
+| `model-fallback.test.mjs` | the `globalThis.fetch` wrapper: intercepted paths and hosts, connection errors only, replayable bodies, abort, chaining and removal |
 | `http.test.mjs` | the fence, the body limit, 415, 404 for a disabled function |
 | `state.test.mjs` | patch layers, reset to defaults, `GET /cvc/state` assembly, the last-run registry |
 | `gating.test.mjs` | a disabled function registers nothing; `loader/volatile-update` mounts and unmounts |
@@ -517,6 +564,10 @@ lib/providers.js             resolveRoutes(ctx, cfg) -> маршруты CVC в 
                              llm-pi-ai; resolveKey(ctx, ref)
 lib/cvc-api.js               fetchModels, fetchBalance, fetchLevels; таймауты,
                              ошибки, ключа в сообщениях нет
+lib/fallback.js              endpointCandidates, withEndpointFallback,
+                             mirrorInstallerUrls; отчёт об обходе доменов
+lib/model-fallback.js        экспериментальная обёртка globalThis.fetch:
+                             повтор запроса к модели на следующем домене CVC
 lib/cache.js                 createCatalogCache({ client, ttlMs, now });
                              get / peek / clear
 lib/catalog-build.js         buildModels(catalog, levels, options): чистая
@@ -528,17 +579,20 @@ lib/balance.js               снимок, дельта расхода, GET /cvc
                              инструмент cvc_balance
 lib/http.js                  JSON-помощники, лимит тела 64 КБ, same-origin
                              фенс, регистрация prefix-маршрута
-lib/state.js                 GET /cvc/state, PUT /cvc/config, lastRun/status
+lib/state.js                 GET /cvc/state, PUT /cvc/config,
+                             POST /cvc/endpoint, lastRun/status
 lib/CONTRACT.js              замороженный контракт, которому следуют три
                              модуля функций и клиент (документация в коде)
 client.js                    собранный браузерный бандл (руками не правится)
 src/client/index.js          apply() браузерной половины: локаль, стили,
                              переключатели функций, регистрации слотов
-src/client/store.js          {features, config, status, lastRun}; начальная
-                             загрузка из GET /cvc/state; subscribe / refresh /
-                             save / run
+src/client/store.js          {features, config, status, lastRun, endpoint,
+                             lastBalance, lastModelRequest}; начальная загрузка
+                             из GET /cvc/state; subscribe / refresh / save /
+                             setEndpoint / run
 src/client/settings.js       страница настроек (React): переключатели, группы,
-                             кнопки, блок последнего прогона
+                             кнопки, блок смены домена, блоки последнего
+                             прогона и последних запросов
 src/client/config-form.js    чистая модель формы: пути полей, умолчания,
                              черновики, чтение v1 -> v2, проверка
 src/client/coefficients.js   наблюдатель DOM и бейджи ×N
@@ -595,6 +649,9 @@ test/*.mjs                   наборы node --test
 | | `entryId` | `'llm-pi-ai'` | строка патча с маршрутами провайдеров |
 | | `apiKeyEnv` | `'CVC_DEEPSEEK_API_KEY'` | запасное имя ключа |
 | | `baseURL` | `'https://ru.cheapvibecode.ru/v1'` | сохранён для совместимости конфига; запросы используют `baseURL` выбранного маршрута |
+| | `endpoints` | `['https://ru.cheapvibecode.ru/v1', 'https://cheapvibecode.ru/v1']` | порядок обхода после собственного `baseURL` маршрута |
+| | `retries` | `5` | дополнительные попытки, целое `0..10`, итого до `1 + retries` на запрос |
+| | `modelFallback` | `true` | экспериментальный перехват сетевых сбоев запросов к модели |
 | | `timeoutMs` | `20000` | таймаут одного запроса |
 | `catalog` | `provider` | `'cheapvibecode'` | ключ маршрута, чьи `models` записываются |
 | | `autoSync` | `true` | прогон при старте и по интервалу |
@@ -728,35 +785,62 @@ test/*.mjs                   наборы node --test
 | --- | --- | --- |
 | `fetchModels({ baseURL, key, timeoutMs })` | `GET {baseURL}/models` | список моделей из `{ data: [...] }` или голого массива; строки без строкового `id` отбрасываются |
 | `fetchBalance({ baseURL, key, timeoutMs })` | `GET {apiRoot}/v1/balance` | `{ units }` из `token_balance` |
-| `fetchLevels({ urls, timeoutMs })` | `GET <адрес установщика>`, без ключа, по очереди | карта `reasoningLevels` и ответивший адрес |
+| `fetchLevels({ urls, retries, timeoutMs })` | `GET <адрес установщика>`, без ключа, по очереди, затем до `retries` попыток по кругу | карта `reasoningLevels`, ответивший адрес и число попыток |
 
 Установщик пробуется в порядке `catalog.installerUrls`, и побеждает первый, что
-ответил разбираемой картой. Если не ответил ни один, ошибка перечисляет по
-каждому адресу, был ли таймаут, сетевая ошибка, не-2xx статус, нечитаемое тело
-или отсутствие литерала `reasoningLevels`.
+ответил разбираемой картой. Перед вызовом `lib/catalog-sync.js` зеркалит каждый
+путь установщика на все origin-кандидаты, поэтому лежащий `ru`-хост не означает
+ещё и отсутствие карты уровней. Порядок идёт по доменам и начинается с
+`endpointCandidates(route.baseURL, providers.endpoints)`: сначала все пути
+установщика на домене, который маршрут использует сейчас, затем все на следующем.
+Поэтому после ручного переключения первым пробуется живой домен, а не `ru`,
+который просто перечислен в `installerUrls`. Если не ответил ни один, ошибка
+перечисляет по каждому адресу, был ли таймаут, сетевая ошибка, не-2xx статус,
+нечитаемое тело или отсутствие литерала `reasoningLevels`.
 
 `apiRoot(baseURL)` снимает хвостовой `/v1`, потому что маршрут настраивается
 OpenAI-совместимой базой (`…/v1`), а эндпоинт баланса живёт на уровень выше.
 `redact(text, secret)` заменяет ключ на `***` во всех сообщениях, куда может
 попасть текст провайдера.
 
+Сами функции домены не обходят — это делает `lib/fallback.js`:
+`withEndpointFallback({ configuredBaseURL, endpoints, retries, signal, secret, run })`
+вызывает `run(baseURL, attempt)`, пока тот не ответит или не кончится бюджет
+`1 + retries`, и возвращает `{ value, report }`. При неудаче пробрасывается
+последняя ошибка с неперечислимым свойством `endpointReport`, поэтому её `code` и
+`status` сохраняются. Повторяются только `network`, `timeout` и HTTP
+502/503/504/520–530; отмена сигнала прекращает обход. Отчёт имеет форму
+`{ configuredBaseURL, usedBaseURL, usedDomain, fallback, attempts: [{baseURL,
+domain, ok, code?, status?, error?}] }` и не содержит ни ключа, ни тела апстрима.
+
 ## Контракт маршрутов
 
 | Метод | Путь | Тело | Ответ |
 | --- | --- | --- | --- |
-| `GET` | `/cvc/state` | — | `{version, features, config, configShape, status, lastRun, patchPath, rowId}` |
-| `PUT` | `/cvc/config` | `{config}` | `{ok, config, features}` либо `400` с `fields` |
+| `GET` | `/cvc/state` | — | `{version, features, config, configShape, status, lastRun, patchPath, rowId, endpoint, lastBalance, lastModelRequest}` |
+| `PUT` | `/cvc/config` | `{config}` | `{ok, config, features, configShape, endpoint, lastBalance, lastModelRequest}` либо `400` с `fields` |
+| `POST` | `/cvc/endpoint` | `{baseURL}` | `{ok, config, features, endpoint, lastBalance, lastModelRequest}`; `400`, если адреса нет в `providers.endpoints`, `409`, если строки или маршрута нет либо они неоднозначны |
 | `POST` | `/cvc/run` | `{action: 'plan' \| 'apply', force?}` | результат прогона |
 | `GET` | `/cvc/coefficients` | — | `{models: [{id, displayName, multiplier, fastMultiplier, contextWindow}], providers, fetchedAt, stale}` |
-| `GET` | `/cvc/balance` | — | `{providers: [{provider, displayName, baseURL, apiKeyEnv, keySet, balanceUnits, spentSinceLast, balanceError}], fetchedAt}` |
+| `GET` | `/cvc/balance` | — | `{providers: [{provider, displayName, baseURL, apiKeyEnv, keySet, balanceUnits, spentSinceLast, balanceError, usedBaseURL, usedDomain, fallback, attempts, attemptDomains}], fetchedAt}` |
 | `GET` | `/cvc/health` | — | `{ok, version}` |
 
+`endpoint` — это `{provider, currentBaseURL, endpoints, retries}`, и
+`currentBaseURL` читается из профильного патча, а не из `providers.baseURL`.
+`lastBalance` — уже снятый функцией баланса снимок
+(`lib/balance.js#lastBalanceSnapshot`) либо `null`: чтение `/cvc/state` не тратит
+запрос баланса. `lastModelRequest` — отчёт о последнем перехваченном запросе к
+модели из `lib/model-fallback.js` либо `null`.
+
 `PUT /cvc/config` пишет строку плагина; `POST /cvc/run` пишет модели и список
-сабагентов только при действии `apply`. Оба используют `ctx.configEditor.edit()`.
+сабагентов только при действии `apply`; `POST /cvc/endpoint` пишет один `baseURL`
+маршрута `catalog.provider`. Все три используют `ctx.configEditor.edit()`.
 Переопределение профиля заменяет конфиг строки целиком, а не сливается с
 конфигом бандла. Сохранение умолчаний убирает переопределение и возвращает
 унаследованный конфиг. Успешный `PUT` сообщает фактически применённый конфиг
-после обновления Loader. Если DSH перезагрузил плагин во время сохранения,
+после обновления Loader. Успешное переключение домена сбрасывает кэш каталога:
+`cacheFor` хранит его по `baseURL` цели, и следующее чтение обязано уйти на новый
+адрес. Если DSH перезагрузил плагин во время сохранения,
 после `409` перечитайте настройки: не считайте уже выполненную запись отменённой.
 
 ## Где принимается какое решение
@@ -808,6 +892,13 @@ OpenAI-совместимой базой (`…/v1`), а эндпоинт бал�
 по записи о последнем прогоне в процессе и сети не касается. Инструмент
 регистрируется только пока синхронизация каталога смонтирована: при выключенной
 функции его нет в списке инструментов вовсе.
+
+Его `timeoutMs` — это `TOOL_TIMEOUT_MS` (600 с), а не таймаут одного запроса: DSH
+обрывает `execute` по этому числу, поэтому оно обязано покрывать весь бюджет
+фолбэка. С умолчаниями (`timeoutMs` 20 с, `retries` 5, два домена, два
+установщика) худший случай — 120 с на каталог плюс 180 с на карту уровней.
+Прежние 90 с обрывали прогон раньше, чем фолбэк доходил до живого домена, и агент
+получал отмену вместо результата.
 
 ## Коэффициенты
 
@@ -944,6 +1035,8 @@ Node-процессе, где `fetch` доступен напрямую.
 | `config.test.mjs` | умолчания схемы, нормализацию v1 -> v2, отказ невалидных значений, совпадение умолчаний со схемой |
 | `providers.test.mjs` | поиск маршрутов по `baseURL`, приоритет полей, отсутствие маршрута |
 | `cvc-api.test.mjs` | клиент провайдера: адреса, таймауты, 401/403, битый JSON, отсутствие ключа в тексте ошибки |
+| `fallback.test.mjs` | порядок кандидатов, классификация повторяемых ошибок, бюджет попыток, отмена, отчёт, отсутствие ключа в нём, зеркала установщиков |
+| `model-fallback.test.mjs` | обёртка `globalThis.fetch`: перехватываемые пути и хосты, только ошибки подключения, переотправляемые тела, отмена, chaining и снятие |
 | `http.test.mjs` | фенс, лимит тела, 415, 404 при выключенной функции |
 | `state.test.mjs` | слои патча, сброс к умолчаниям, сборку `GET /cvc/state`, реестр последнего прогона |
 | `gating.test.mjs` | выключенная функция не регистрирует ничего; `loader/volatile-update` монтирует и снимает |
