@@ -93,6 +93,13 @@ under one prefix.
   so a wrapper another plugin kept a reference to stays a transparent
   pass-through after our removal instead of recursing into itself. It does not
   replace the built-in DSH retry.
+- **README artwork and plugin icon.** Replaced the synthetic `docs/preview.svg`
+  with screenshots of the running DSH 0.3.0-rc.2 UI: the localized
+  `docs/screenshots/overview.en.png` / `overview.ru.png` and full-size crops of
+  the settings page, model picker, balance panel and fallback state. The
+  640×300 banner `icon.svg` is replaced by the square CheapVibeCode logo mark
+  from cheapvibecode.ru (36×36 viewBox), readable at plugin-row size.
+  `docs/DETAIL.md` now uses the real overview.
 
 ### Русский
 
@@ -170,6 +177,13 @@ under one prefix.
   обёртка, ссылку на которую сохранил чужой плагин, после нашего снятия остаётся
   прозрачной передачей дальше и не зацикливается на себе. Штатный ретрай DSH она
   не заменяет.
+- **Графика в README и иконка плагина.** Синтетический `docs/preview.svg` заменён
+  скриншотами работающего интерфейса DSH 0.3.0-rc.2: локализованные обложки
+  `docs/screenshots/overview.en.png` / `overview.ru.png` и полноразмерные кадры
+  страницы настроек, выбора модели, панели баланса и фолбэка. Широкий баннер
+  `icon.svg` 640×300 заменён квадратной маркой CheapVibeCode с cheapvibecode.ru
+  (viewBox 36×36), читаемой в размере строки плагинов. `docs/DETAIL.md` теперь
+  использует реальную обложку.
 
 ## [2.0.7] - 2026-12-13
 

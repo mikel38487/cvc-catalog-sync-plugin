@@ -23,6 +23,25 @@ Version 2.0.0 replaces two earlier plugins (`cvc-model-coeff-plugin` and
 `cvc-balance-plugin`) and absorbs their features into this package, so one
 plugin row in the profile patch is enough.
 
+## Screenshots
+
+![CVC plugin at a glance: settings, model picker with coefficient badges, and balance panel](docs/screenshots/overview.en.png)
+
+Real DSH 0.3.0-rc.2 interface, 16 December 2026. **1** — **Settings → CVC** (the same
+form is on the bundle page): three switches and one-click domain buttons. **2** —
+model picker: the price multiplier is shown beside every CheapVibeCode model. **3** —
+balance panel: remaining units, the domain that answered, and the attempt count.
+
+When the first domain does not answer, the request continues on the next one; the
+settings page and the panel name the domain that actually answered, mark the fallback
+and show how many attempts it took:
+
+![Fallback marked in the Last requests block](docs/screenshots/fallback.png)
+
+Full-size screens: [settings](docs/screenshots/settings.png),
+[model picker](docs/screenshots/model-picker.png), [balance](docs/screenshots/balance.png),
+[fallback](docs/screenshots/fallback.png).
+
 ## Requirements
 
 - DeepSeek Harness `>=0.2.2-rc.3 <0.4.0`;
@@ -517,8 +536,8 @@ after a profile reconcile (any patch-file change) or an application restart.
 Architecture: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 Upgrading: [docs/UPGRADING.md](docs/UPGRADING.md).
 Compatibility: [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
-Previews: [docs/DETAIL.md](docs/DETAIL.md) shows the settings page, the badges and
-the panel in one picture.
+Screenshots: [docs/screenshots](docs/screenshots) and [docs/DETAIL.md](docs/DETAIL.md)
+(settings page, coefficient badges, balance panel and fallback).
 
 ## Security
 
@@ -533,6 +552,13 @@ The coefficient and balance functions come from two earlier plugins,
 `cvc-model-coeff-plugin` and `cvc-balance-plugin`. Both repositories stay online
 as archives and should be removed from the profile when this plugin is
 installed; [docs/UPGRADING.md](docs/UPGRADING.md) has the exact steps.
+
+## Artwork
+
+The plugin icon is the [CheapVibeCode logo mark](https://cheapvibecode.ru/assets/logo-mark.svg),
+taken from the service's site on 16 December 2026. It identifies the service this
+plugin connects to. CheapVibeCode and its mark belong to their owner; the plugin is
+not an official CheapVibeCode product.
 
 ## License
 

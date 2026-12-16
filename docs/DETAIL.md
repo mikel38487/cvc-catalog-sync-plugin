@@ -1,6 +1,6 @@
 # CVC catalog, coefficients and balance
 
-![Settings page with three feature switches, coefficient badges in the model picker and the balance panel](preview.svg)
+![CVC plugin at a glance: settings, model picker with coefficient badges, and balance panel](screenshots/overview.en.png)
 
 CheapVibeCode serves two main domains, `ru.cheapvibecode.ru` and
 `cheapvibecode.ru`, and either can fail on its own. Every request this plugin
