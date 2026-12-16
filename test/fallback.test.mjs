@@ -73,6 +73,12 @@ test('endpointCandidates: мусорные и не-http(s) адреса не с�
   assert.deepEqual(endpointCandidates('', []), [], 'валидных адресов нет вовсе')
 })
 
+test('endpointCandidates: useAlternates=false оставляет только адрес маршрута', () => {
+  assert.deepEqual(endpointCandidates(RU, [RU, PLAIN], false), [RU])
+  assert.deepEqual(endpointCandidates('', [PLAIN], false), [], 'запасные адреса без текущего не берутся')
+  assert.deepEqual(endpointCandidates(RU, [PLAIN], true), [RU, PLAIN], 'умолчание по-прежнему включает запасные')
+})
+
 test('normalizeEndpoint, domainOf, originOf и sameEndpoint', () => {
   assert.equal(normalizeEndpoint(`  ${RU}  `), RU)
   assert.equal(normalizeEndpoint('ftp://x/v1'), null)
@@ -206,6 +212,26 @@ test('retries = 0 даёт ровно одну попытку даже при д
   assert.equal(run.calls.length, 1)
 })
 
+test('useAlternates=false: повторяет только текущий адрес, фолбэком не считается', async () => {
+  const run = queuedRun([
+    () => { throw apiError('timeout') },
+    () => { throw apiError('network') },
+    () => 'ok',
+  ])
+  const { value, report } = await withEndpointFallback({
+    configuredBaseURL: RU,
+    endpoints: [RU, PLAIN],
+    retries: 3,
+    useAlternates: false,
+    run,
+  })
+  assert.equal(value, 'ok')
+  assert.deepEqual(run.calls.map(({ baseURL }) => baseURL), [RU, RU, RU], 'запасной домен не пробуется')
+  assert.equal(report.fallback, false)
+  assert.equal(report.usedDomain, 'ru.cheapvibecode.ru')
+  assert.equal(report.attempts.length, 3)
+})
+
 test('один кандидат получает те же 1 + retries попыток', async () => {
   const run = queuedRun([
     () => { throw apiError('timeout') },
@@ -336,4 +362,14 @@ test('mirrorInstallerUrls без кандидатов возвращает со�
     ['https://ru.cheapvibecode.ru/idhw'],
     'мусорные кандидаты не создают origin',
   )
+})
+
+test('mirrorInstallerUrls: useAlternates=false не добавляет origin из installerUrls', () => {
+  assert.deepEqual(
+    mirrorInstallerUrls(['https://ru.cheapvibecode.ru/idhw', 'https://ru.cheapvibecode.ru/idhl'], [PLAIN], false),
+    ['https://cheapvibecode.ru/idhw', 'https://cheapvibecode.ru/idhl'],
+    'текущий домен маршрута — единственный источник зеркал',
+  )
+  assert.deepEqual(mirrorInstallerUrls(['https://ru.cheapvibecode.ru/idhw'], [], false), [])
+  assert.deepEqual(mirrorInstallerUrls(['https://ru.cheapvibecode.ru/idhw'], undefined, false), [])
 })

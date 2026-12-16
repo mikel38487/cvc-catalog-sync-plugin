@@ -7,7 +7,7 @@
 [![GitHub stars](https://img.shields.io/github/stars/mikel38487/cvc-catalog-sync-plugin?style=flat&label=stars)](https://github.com/mikel38487/cvc-catalog-sync-plugin/stargazers)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-One plugin for three things a CheapVibeCode route needs in a DSH profile:
+One plugin for a CheapVibeCode route in a DSH profile:
 
 1. **Catalog sync** keeps `llm-pi-ai.providers.<provider>.models` and the subagent
    model allowlist in step with `GET /v1/models` and with the reasoning levels
@@ -16,8 +16,11 @@ One plugin for three things a CheapVibeCode route needs in a DSH profile:
    of that provider in the model picker.
 3. **Balance** adds a sidebar button and a panel with the remaining balance and
    the spend since the previous reading.
+4. **Automatic domain fallback** (on by default) retries a failed request on the
+   next domain from `providers.endpoints`; switching it off keeps every request
+   on the route's current `baseURL`.
 
-Each of the three has its own switch in the settings page. A switched-off
+Each function has its own switch in the settings page. A switched-off
 function leaves nothing behind: no route, no timer, no tool, no UI element.
 Version 2.0.0 replaces two earlier plugins (`cvc-model-coeff-plugin` and
 `cvc-balance-plugin`) and absorbs their features into this package, so one
@@ -28,7 +31,7 @@ plugin row in the profile patch is enough.
 ![CVC plugin at a glance: settings, model picker with coefficient badges, and balance panel](docs/screenshots/overview.en.png)
 
 Real DSH 0.3.0-rc.2 interface, 16 December 2026. **1** — **Settings → CVC** (the same
-form is on the bundle page): three switches and one-click domain buttons. **2** —
+form is on the bundle page): four switches and one-click domain buttons. **2** —
 model picker: the price multiplier is shown beside every CheapVibeCode model. **3** —
 balance panel: remaining units, the domain that answered, and the attempt count.
 
@@ -85,20 +88,26 @@ The same form appears in two places:
   by the package name). In the collapsed list the block renders as a one-line
   summary.
 
-One group of switches at the top (**Features**), then the **CheapVibeCode
-domain** block with one button per configured endpoint, and then the parameter
-groups: **Catalog**, **Coefficients**, **Balance**, **Domains and fallback** and
-**Advanced**. The switches decide which of the first three groups has any effect;
-**Domains and fallback** holds the failover list, the attempt budget and the
-experimental model-request interception; the **Advanced** group holds the
-provider lookup (`providers.*`) and the level cache, and stays visible with every
-function off, because it configures the lookup all three share.
+The **Features** group at the top has three function switches and the
+cross-cutting **Automatic domain fallback** switch (on by default). Then comes
+the **CheapVibeCode domain** block with one button per configured endpoint and
+the parameter groups: **Catalog**, **Coefficients**, **Balance**, **Domains and
+fallback** and **Advanced**. The function switches decide whether the matching
+groups have any effect; **Domains and fallback** holds the failover list, the
+attempt budget and the experimental model-request interception. Automatic domain
+fallback decides whether `providers.endpoints` may be used at all: when it is
+off, plugin requests and the installer-level maps stay on the current `baseURL`
+of the route, and the model wrapper is not installed. `providers.retries` still
+applies to that address. The **Advanced** group holds the provider lookup
+(`providers.*`) and the level cache, and stays visible with every function off,
+because it configures the lookup all three share.
 
 | Switch | What it controls |
 |---|---|
 | Catalog sync | startup and timer runs, the `cvc_catalog` tool, `POST /cvc/run` and what the check and apply buttons can do |
 | Coefficients | `GET /cvc/coefficients` and the badges in the model picker |
 | Balance | `GET /cvc/balance`, the `cvc_balance` tool, the sidebar button and the panel |
+| Automatic domain fallback | whether `providers.endpoints` are tried; off means only the route's current `baseURL` is used, and the experimental model wrapper is not installed |
 
 With the [HTTP routes](#http-contract) available, the settings page and
 `GET /cvc/state` work even when all three functions are off, because the page
@@ -110,10 +119,12 @@ actually running after DSH applies it. Fields are volatile, so DSH can update
 the row without restarting the plugin. Turning a function off unmounts it;
 turning it on mounts it again.
 
-The three switches are named **Catalog sync**, **Model coefficients** and
-**Balance**, and the settings page spells out what a switched-off feature
-leaves behind: its route answers `404`, its timer is not created, its interface
-element disappears. The page itself always stays, because it is the switch.
+The three function switches are named **Catalog sync**, **Model coefficients** and
+**Balance**; the fourth is **Automatic domain fallback**. The settings page spells
+out what a switched-off function leaves behind: its route answers `404`, its
+timer is not created, its interface element disappears. For automatic fallback it
+says that requests keep to the current domain. The page itself always stays,
+because it is the switch.
 
 Buttons:
 
@@ -146,6 +157,7 @@ need to be present:
       catalogSync: true
       coefficients: true
       balance: true
+      domainFallback: true              # retry on providers.endpoints; false keeps the current domain
     providers:
       match: ['cheapvibecode.ru']       # host names that identify the provider
       entryId: llm-pi-ai                # patch row that owns the provider routes
@@ -313,12 +325,19 @@ CheapVibeCode serves two main domains, `ru.cheapvibecode.ru` and
 was down at Cloudflare and every request died with `Connect Timeout Error
 (attempted address: ru.cheapvibecode.ru:443) (UND_ERR_CONNECT_TIMEOUT)`.
 
-Every request the plugin makes — catalog, coefficients, balance and the
-installer scripts — now walks an ordered candidate list: the `baseURL` of the
-route in `llm-pi-ai` first, then `providers.endpoints`, without repeating the
-current address. The budget is `1 + providers.retries` attempts and the
-candidates are used round-robin, so a list with a single domain still gets the
-same number of attempts.
+While **Features → Automatic domain fallback** is on (the default), every request
+the plugin makes — catalog, coefficients, balance and the installer scripts —
+walks an ordered candidate list: the `baseURL` of the route in `llm-pi-ai` first,
+then `providers.endpoints`, without repeating the current address. The budget is
+`1 + providers.retries` attempts and the candidates are used round-robin, so a
+list with a single domain still gets the same number of attempts.
+
+Switch **Automatic domain fallback** off and `providers.endpoints` is ignored:
+the same walks use only the route's current `baseURL`, installer paths are
+mirrored only onto that origin, and the experimental `providers.modelFallback`
+wrapper is not installed even while its own flag is true. `providers.retries`
+still applies — the same address is retried — but no domain changes. The manual
+domain buttons keep working, so you can still choose the route's domain yourself.
 
 Only network and temporary failures are repeated: the `network` and `timeout`
 codes (which covers `UND_ERR_CONNECT_TIMEOUT`) and HTTP 502, 503, 504 and
@@ -330,8 +349,8 @@ by another domain, and retrying them only wastes time and quota. An external
 **A fallback never rewrites the stored `baseURL`.** The substitution lives inside
 one request; the profile patch keeps the address you configured.
 
-Each path in `catalog.installerUrls` is additionally mirrored onto every
-candidate origin, keeping the path and the query. The walk is domain-major: all
+With automatic fallback on, each path in `catalog.installerUrls` is additionally
+mirrored onto every candidate origin, keeping the path and the query. The walk is domain-major: all
 installer paths on the route's current domain first, then all of them on the next
 one. Profiles usually list only the `ru` installers, so without the mirrors a dead
 `ru` host would also mean no reasoning-level map — and after switching the route
@@ -355,15 +374,16 @@ worked:
 
 ### Switching the endpoint by hand
 
-Automatic failover covers a request, but sometimes you want the route itself to
-point at the working domain. The **CheapVibeCode domain** block on the settings
+Automatic failover covers a request while the feature switch is on, but sometimes
+you want the route itself to point at the working domain. The **CheapVibeCode domain** block on the settings
 page draws one button per entry of `providers.endpoints`: the label is the
 hostname, the tooltip is the full URL, and the current domain is marked and
 disabled. One click writes `providers[catalog.provider].baseURL` in the
 `llm-pi-ai` row through `configEditor.edit()`, so the file comments and every
 other field and route stay intact, and drops the catalog cache so the next
 request goes to the new domain. There is no Save button here: it is an emergency
-switch, not a setting.
+switch, not a setting. These buttons are also the manual way to change the domain
+while automatic fallback is off.
 
 The same thing over HTTP is `POST /cvc/endpoint` with `{baseURL}`. The address
 must be present in `providers.endpoints` (`400` otherwise), and a missing or
@@ -371,8 +391,10 @@ ambiguous patch row or provider route answers `409`.
 
 ### Experimental: model request interception
 
-`providers.modelFallback` (on by default) wraps `globalThis.fetch`. This is the
-only place a model request can be moved to another domain: `dsh-llm-pi-ai` builds
+`providers.modelFallback` (on by default) wraps `globalThis.fetch` while
+**Features → Automatic domain fallback** is on. Turning that main switch off
+removes the wrapper even if this flag stays true. This is the only place a model
+request can be moved to another domain: `dsh-llm-pi-ai` builds
 its OpenAI client with `fetch: undefined`, and the SDK takes the global function
 when it creates a client for a stream. DSH's own retry repeats the request
 against the same `baseURL`, so a dead domain ends the session even when the other
@@ -432,7 +454,8 @@ prefix is not registered; the enabled agent tools are still available.
 | GET | `/cvc/balance` | — | `{providers, fetchedAt}`; `404` when the function is off |
 | GET | `/cvc/health` | — | `{ok, version}` |
 
-`endpoint` is `{provider, currentBaseURL, endpoints, retries}`, where
+`features` carries the four switches: `catalogSync`, `coefficients`, `balance` and
+`domainFallback`. `endpoint` is `{provider, currentBaseURL, endpoints, retries}`, where
 `currentBaseURL` is the `baseURL` the route actually stores in the profile patch
 (`''` when the patch cannot be read). `lastBalance` is the snapshot the balance
 panel already took — `{fetchedAt, providers: [{provider, displayName, usedDomain,

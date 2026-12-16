@@ -30,6 +30,15 @@ under one prefix.
   attempts and an external `AbortSignal` stops the walk at once. The stored
   `baseURL` of the route is never rewritten by a fallback; the substitution lives
   inside a single request.
+- **Automatic domain fallback is a switch.** `features.domainFallback` (boolean,
+  default `true`) is the fourth switch in the Features group. When it is off,
+  `providers.endpoints` is ignored: catalog, coefficient and balance requests and
+  installer-level maps use only the route's current `baseURL`, and the
+  experimental model wrapper is not installed even when `providers.modelFallback`
+  is true. `providers.retries` still repeats that same address, and the manual
+  endpoint buttons keep working. Turning the switch off or back on takes effect
+  without a restart; reports keep `fallback: false` because the domain never
+  changes.
 - **New settings:** `providers.endpoints` (string list, default
   `["https://ru.cheapvibecode.ru/v1", "https://cheapvibecode.ru/v1"]`),
   `providers.retries` (integer 0–10, default 5, meaning additional attempts) and
@@ -115,6 +124,15 @@ under one prefix.
   ошибки конфигурации пробрасываются сразу. Бюджет — `1 + retries` попыток,
   внешний `AbortSignal` прекращает обход немедленно. Сохранённый `baseURL`
   маршрута фолбэком не переписывается: подмена живёт внутри одного запроса.
+- **Автоматический фолбэк доменов теперь можно выключить.** `features.domainFallback`
+  (булево, по умолчанию `true`) — четвёртый переключатель в группе «Функции».
+  Когда он выключен, `providers.endpoints` игнорируются: запросы каталога,
+  коэффициентов и баланса и зеркала установщика используют только текущий
+  `baseURL` маршрута, а экспериментальная обёртка модели не ставится, даже если
+  `providers.modelFallback` равен true. `providers.retries` по-прежнему повторяет
+  тот же адрес, а кнопки ручного выбора домена продолжают работать. Переключение
+  действует без перезапуска; в отчётах `fallback` остаётся false, потому что
+  домен не меняется.
 - **Новые настройки:** `providers.endpoints` (список адресов, по умолчанию
   `["https://ru.cheapvibecode.ru/v1", "https://cheapvibecode.ru/v1"]`),
   `providers.retries` (целое 0–10, по умолчанию 5 — число дополнительных

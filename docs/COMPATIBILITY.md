@@ -97,7 +97,8 @@ names the surface, what the plugin does with it, and the symptom when it changes
 
 ## Experimental private contract: the global `fetch`
 
-`providers.modelFallback` wraps `globalThis.fetch` in the host process. This is
+`providers.modelFallback` wraps `globalThis.fetch` in the host process while
+`features.domainFallback` is on (both default to true). This is
 **not** a DSH API and is not covered by any compatibility promise — it is an
 experiment that depends on a chain of private implementation details, verified
 against the DSH 0.3 and pi-ai sources:
@@ -122,7 +123,8 @@ still reaches the network. The worst realistic failure is therefore "the
 interception stops doing anything", not "a broken request".
 
 Turn it off with `providers.modelFallback: false` if a DSH or pi-ai update makes
-model requests behave oddly; nothing else in the plugin depends on the flag.
+model requests behave oddly; turning off `features.domainFallback` removes the
+wrapper as well. Nothing else in the plugin depends on the model flag.
 
 ## What to do when DSH changes
 
@@ -170,7 +172,7 @@ model requests behave oddly; nothing else in the plugin depends on the flag.
 
 | Plugin version | DSH range | Notes |
 | --- | --- | --- |
-| 2.1.0 | `>=0.2.2-rc.3 <0.4.0` | domain failover for every plugin request, `POST /cvc/endpoint`, and the experimental `globalThis.fetch` wrapper for model requests (`providers.modelFallback`) |
+| 2.1.0 | `>=0.2.2-rc.3 <0.4.0` | domain failover with the `features.domainFallback` switch, `POST /cvc/endpoint`, and the experimental `globalThis.fetch` wrapper for model requests (`providers.modelFallback`) |
 | 2.0.7 | `>=0.2.2-rc.3 <0.4.0` | uses WebServer `auth: 'required'` and its `PeerScope`; retains `requestRejection`; checked on DSH 0.3.0-rc.1 |
 | 2.0.6 | `>=0.2.2-rc.3 <0.4.0` | direct `connection.admit` experiment; superseded by 2.0.7 after the Desktop live check returned 503 |
 | 2.0.5 | `>=0.2.2-rc.3 <0.4.0` | accepts the synced-config argument of the browser `apply`; checked on DSH 0.3.0-rc.1 |
@@ -282,7 +284,8 @@ DSH, и поэтому экспорт `inject` нельзя убирать.
 
 ## Экспериментальный приватный контракт: глобальный `fetch`
 
-`providers.modelFallback` подменяет `globalThis.fetch` в процессе хоста. Это
+`providers.modelFallback` подменяет `globalThis.fetch` в процессе хоста, пока
+включён `features.domainFallback` (оба флага по умолчанию true). Это
 **не** API DSH и никаким обещанием совместимости не покрыто — эксперимент
 держится на цепочке приватных деталей реализации, проверенной по исходникам
 DSH 0.3 и pi-ai:
@@ -307,8 +310,8 @@ DSH 0.3 и pi-ai:
 перестал что-либо делать», а не «сломанный запрос».
 
 Выключите `providers.modelFallback: false`, если обновление DSH или pi-ai
-сделало запросы к модели странными; больше от этого флага в плагине ничего не
-зависит.
+сделало запросы к модели странными; выключение `features.domainFallback` тоже
+снимает обёртку. Больше от этого флага в плагине ничего не зависит.
 
 ## Что делать при обновлении DSH
 
@@ -359,7 +362,7 @@ DSH 0.3 и pi-ai:
 
 | Версия плагина | Диапазон DSH | Примечания |
 | --- | --- | --- |
-| 2.1.0 | `>=0.2.2-rc.3 <0.4.0` | обход доменов для всех запросов плагина, `POST /cvc/endpoint` и экспериментальная обёртка `globalThis.fetch` для запросов к модели (`providers.modelFallback`) |
+| 2.1.0 | `>=0.2.2-rc.3 <0.4.0` | обход доменов с переключателем `features.domainFallback`, `POST /cvc/endpoint` и экспериментальная обёртка `globalThis.fetch` для запросов к модели (`providers.modelFallback`) |
 | 2.0.7 | `>=0.2.2-rc.3 <0.4.0` | использует `auth: 'required'` и `PeerScope` от WebServer, сохраняет `requestRejection`; проверен на DSH 0.3.0-rc.1 |
 | 2.0.6 | `>=0.2.2-rc.3 <0.4.0` | эксперимент с прямым `connection.admit`; заменён на 2.0.7 после живого ответа Desktop 503 |
 | 2.0.5 | `>=0.2.2-rc.3 <0.4.0` | принимает аргумент синхронизируемой конфигурации в браузерном `apply`; проверен на DSH 0.3.0-rc.1 |

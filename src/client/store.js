@@ -29,7 +29,7 @@ export function initialState() {
     loading: false,
     error: '',
     version: '',
-    // До первого ответа действуют умолчания схемы: все три функции включены.
+    // До первого ответа действуют умолчания схемы: все три функции и фолбэк включены.
     features: readFeatures(null, null),
     config: null,
     configShape: 'v2',

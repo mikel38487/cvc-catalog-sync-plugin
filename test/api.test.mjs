@@ -939,6 +939,132 @@ test('POST /cvc/endpoint переключает домен маршрута и �
   }
 })
 
+test('domainFallback=false: каталог не уходит на запасной домен, повторяя только текущий', async () => {
+  const net = installFetch({
+    readCatalog(url) {
+      if (url.startsWith('https://ru.cheapvibecode.ru')) throw connectTimeout()
+      return CATALOG
+    },
+  })
+  const bundle = makeEditor({ models: [model('old')] })
+  const base = routeConfig('cheapvibecode')
+  const { harness, webServer } = boot({
+    editor: bundle,
+    raw: {
+      ...base,
+      features: { ...base.features, domainFallback: false },
+      providers: { retries: 1 },
+    },
+  })
+  try {
+    const result = await runCatalog(webServer, 'plan')
+    assert.equal(result.json.ok, false)
+    assert.match(result.json.error, /timed out/)
+    assert.equal(result.json.endpointAttempts, 2, 'retries остаются на текущем адресе')
+    assert.equal(result.json.endpointFallback, false)
+    assert.equal(result.json.endpointDomain, '')
+    assert.deepEqual(readingUrls(net), [
+      'https://ru.cheapvibecode.ru/v1/models',
+      'https://ru.cheapvibecode.ru/v1/models',
+    ])
+  } finally {
+    harness.dispose()
+    net.restore()
+  }
+})
+
+test('domainFallback=false: уровни не зеркалятся на запасной домен', async () => {
+  const net = installFetch({
+    readLevels: async () => {
+      throw new Error('installer down')
+    },
+  })
+  const base = routeConfig('cheapvibecode')
+  const bundle = makeEditor({ models: [model('old')] })
+  bundle.llm.options.config.providers.cheapvibecode.baseURL = 'https://cheapvibecode.ru/v1'
+  const { harness, webServer } = boot({
+    editor: bundle,
+    raw: {
+      ...base,
+      features: { ...base.features, domainFallback: false },
+      providers: { retries: 0 },
+    },
+  })
+  try {
+    const result = await runCatalog(webServer, 'plan')
+    assert.equal(result.json.ok, true, result.json.error)
+    assert.equal(result.json.levelsSource, 'none')
+    const levelCalls = net.calls.map(({ url }) => url).filter((url) => url.includes('/idh'))
+    assert.deepEqual(levelCalls, [
+      'https://cheapvibecode.ru/idhw',
+      'https://cheapvibecode.ru/idhl',
+    ])
+  } finally {
+    harness.dispose()
+    net.restore()
+  }
+})
+
+test('domainFallback переключается через PUT /cvc/config без перезапуска и управляет обёрткой модели', async () => {
+  const net = installFetch({
+    readCatalog(url) {
+      if (url.startsWith('https://ru.cheapvibecode.ru')) throw connectTimeout()
+      return CATALOG
+    },
+  })
+  const bootFetch = globalThis.fetch
+  const base = routeConfig('cheapvibecode')
+  const { harness, webServer } = boot({
+    editor: makeEditor({ models: [model('old')] }),
+    raw: {
+      ...base,
+      features: { ...base.features, domainFallback: true },
+      providers: { modelFallback: true, retries: 1 },
+    },
+  })
+  try {
+    assert.notEqual(globalThis.fetch, bootFetch, 'обёртка модели поставлена при двух включённых флагах')
+    const state = (await webServer.call({ path: '/state' })).json
+    assert.equal(state.features.domainFallback, true)
+
+    const off = structuredClone(state.config)
+    off.features.domainFallback = false
+    const savedOff = await webServer.call({ method: 'PUT', path: '/config', headers: json, body: { config: off } })
+    assert.equal(savedOff.status, 200, JSON.stringify(savedOff.json))
+    assert.equal(savedOff.json.features.domainFallback, false)
+    assert.equal(globalThis.fetch, bootFetch, 'выключение фолбэка снимает обёртку модели')
+
+    const offRun = await runCatalog(webServer, 'plan')
+    assert.equal(offRun.json.ok, false)
+    assert.equal(offRun.json.endpointAttempts, 2)
+    assert.equal(offRun.json.endpointFallback, false)
+    assert.deepEqual(readingUrls(net), [
+      'https://ru.cheapvibecode.ru/v1/models',
+      'https://ru.cheapvibecode.ru/v1/models',
+    ])
+
+    const on = structuredClone(savedOff.json.config)
+    on.features.domainFallback = true
+    const savedOn = await webServer.call({ method: 'PUT', path: '/config', headers: json, body: { config: on } })
+    assert.equal(savedOn.status, 200, JSON.stringify(savedOn.json))
+    assert.notEqual(globalThis.fetch, bootFetch, 'включение фолбэка снова ставит обёртку модели')
+
+    const onRun = await runCatalog(webServer, 'plan')
+    assert.equal(onRun.json.ok, true, onRun.json.error)
+    assert.equal(onRun.json.endpointAttempts, 2)
+    assert.equal(onRun.json.endpointFallback, true)
+    assert.deepEqual(readingUrls(net), [
+      'https://ru.cheapvibecode.ru/v1/models',
+      'https://ru.cheapvibecode.ru/v1/models',
+      'https://ru.cheapvibecode.ru/v1/models',
+      'https://cheapvibecode.ru/v1/models',
+    ])
+  } finally {
+    harness.dispose()
+    net.restore()
+  }
+})
+
 test('переключатель modelFallback ставит и снимает обёртку fetch без перезапуска', async () => {
   const net = installFetch()
   const bootFetch = globalThis.fetch

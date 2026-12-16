@@ -268,7 +268,15 @@ test('readPluginConfig принимает и обычный объект', () =>
     catalogSync: true,
     coefficients: true,
     balance: false,
+    domainFallback: true,
   })
+})
+
+test('domainFallback: выключение сохраняется, неверный тип даёт умолчание', () => {
+  assert.equal(normalizeConfig({ features: { domainFallback: false } }).features.domainFallback, false)
+  assert.equal(normalizeConfig({ features: { domainFallback: 'no' } }).features.domainFallback, true)
+  assert.deepEqual(validateConfigInput({ features: { domainFallback: false } }), [])
+  assert.ok(validateConfigInput({ features: { domainFallback: 'no' } }).includes('features.domainFallback: boolean required'))
 })
 
 test('isVolatileReference отличает ссылку от значения', () => {
@@ -362,9 +370,9 @@ test('stableStringify не зависит от порядка ключей', () 
   assert.equal(sameConfig(DEFAULTS, normalizeConfig({})), true)
 })
 
-test('featuresOf отдаёт только три переключателя', () => {
+test('featuresOf отдаёт все четыре переключателя', () => {
   const features = featuresOf(normalizeConfig({ features: { coefficients: false } }))
-  assert.deepEqual(features, { catalogSync: true, coefficients: false, balance: true })
+  assert.deepEqual(features, { catalogSync: true, coefficients: false, balance: true, domainFallback: true })
   assert.deepEqual(Object.keys(features), [...FEATURE_KEYS])
 })
 

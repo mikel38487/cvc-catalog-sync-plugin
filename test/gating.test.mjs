@@ -315,6 +315,34 @@ test('volatile-update выключает и включает каталог', as
   assert.equal(on.json.action, 'plan')
 })
 
+test('volatile-update domainFallback не даёт warning и оставляет три функции смонтированными', async () => {
+  const { harness, webServer, config } = boot()
+  const warnings = []
+  harness.ctx.logger = { warn: (line) => warnings.push(line) }
+  const before = (await webServer.call({ path: '/state' })).json
+  assert.equal(before.features.domainFallback, true)
+
+  writeVolatile(config.features.domainFallback, false)
+  harness.emit('loader/volatile-update', [['features', 'domainFallback']])
+  const off = (await webServer.call({ path: '/state' })).json
+  assert.equal(off.features.domainFallback, false)
+  assert.deepEqual(warnings.filter((line) => line.includes('has no module')), [])
+  assert.equal((await webServer.call({ path: '/coefficients' })).status, 200)
+  assert.equal((await webServer.call({ path: '/balance' })).status, 200)
+  const run = await webServer.call({
+    method: 'POST', path: '/run', headers: { 'content-type': 'application/json' }, body: {},
+  })
+  assert.equal(run.status, 409, 'каталог остаётся смонтирован, просто нет строки провайдера')
+
+  writeVolatile(config.features.domainFallback, true)
+  harness.emit('loader/volatile-update', [['features', 'domainFallback']])
+  const on = (await webServer.call({ path: '/state' })).json
+  assert.equal(on.features.domainFallback, true)
+  assert.deepEqual(warnings.filter((line) => line.includes('has no module')), [])
+  assert.equal((await webServer.call({ path: '/balance' })).status, 200)
+  harness.dispose()
+})
+
 test('volatile-update с изменением обычных настроек перемонтирует включённую функцию', async () => {
   // Перемонтирование видно по повторной регистрации инструмента: функция
   // снимается и ставится заново, поэтому в реестре по-прежнему одно имя, а не два.

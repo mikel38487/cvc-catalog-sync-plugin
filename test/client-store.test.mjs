@@ -79,7 +79,7 @@ function makeFetch(responses) {
 /** Валидный конфиг 2.0.0 для подстановки в ответы. */
 function configFixture() {
   return {
-    features: { catalogSync: true, coefficients: true, balance: true },
+    features: { catalogSync: true, coefficients: true, balance: true, domainFallback: true },
     providers: {
       match: ['cheapvibecode.ru'],
       entryId: 'llm-pi-ai',
@@ -165,7 +165,7 @@ test('applyState разбирает полный ответ /cvc/state', () => {
   })
   assert.equal(state.loaded, true)
   assert.equal(state.version, '2.0.0')
-  assert.deepEqual(state.features, { catalogSync: true, coefficients: false, balance: true })
+  assert.deepEqual(state.features, { catalogSync: true, coefficients: false, balance: true, domainFallback: true })
   assert.deepEqual(state.config, config)
   assert.equal(state.configShape, 'v2')
   assert.equal(state.patchPath, 'C:/p/cordis.patch.yml')
@@ -175,9 +175,9 @@ test('applyState разбирает полный ответ /cvc/state', () => {
 
 test('applyState берёт функции из конфига, если отдельного поля нет', () => {
   const config = configFixture()
-  config.features = { catalogSync: false, coefficients: true, balance: false }
+  config.features = { catalogSync: false, coefficients: true, balance: false, domainFallback: true }
   const state = applyState({ config, configShape: 'legacy' })
-  assert.deepEqual(state.features, { catalogSync: false, coefficients: true, balance: false })
+  assert.deepEqual(state.features, { catalogSync: false, coefficients: true, balance: false, domainFallback: true })
   assert.equal(state.configShape, 'legacy')
 })
 
@@ -188,7 +188,7 @@ test('applyState без lastRun показывает status и не ломает
   assert.equal(empty.loaded, true)
   assert.equal(empty.config, null)
   assert.equal(empty.version, '')
-  assert.deepEqual(empty.features, { catalogSync: true, coefficients: true, balance: true })
+  assert.deepEqual(empty.features, { catalogSync: true, coefficients: true, balance: true, domainFallback: true })
 })
 
 test('applyState сохраняет прежний lastRun, если ответ его не прислал', () => {
@@ -203,8 +203,8 @@ test('applySaved берёт конфиг и функции из ответа PUT
   const previous = { ...initialState(), config: configFixture() }
   const config = configFixture()
   config.features.balance = false
-  const state = applySaved({ ok: true, config, features: { catalogSync: true, coefficients: true, balance: false } }, previous)
-  assert.deepEqual(state.features, { catalogSync: true, coefficients: true, balance: false })
+  const state = applySaved({ ok: true, config, features: { catalogSync: true, coefficients: true, balance: false, domainFallback: true } }, previous)
+  assert.deepEqual(state.features, { catalogSync: true, coefficients: true, balance: false, domainFallback: true })
   assert.equal(state.config.balance.refreshSeconds, 0)
   assert.equal(state.configShape, 'v2')
 })
@@ -423,7 +423,7 @@ test('store.setEndpoint пробрасывает ошибку хоста и не
 
 test('стор загружает состояние и оповещает подписчиков', async () => {
   const config = configFixture()
-  const body = { version: '2.0.0', features: { catalogSync: true, coefficients: true, balance: true }, config, configShape: 'v2', status: { ok: true }, patchPath: 'P', rowId: 'cvc-catalog-sync' }
+  const body = { version: '2.0.0', features: { catalogSync: true, coefficients: true, balance: true, domainFallback: true }, config, configShape: 'v2', status: { ok: true }, patchPath: 'P', rowId: 'cvc-catalog-sync' }
   const { fetchImpl, calls } = makeFetch([{ json: body }, { json: body }])
   const store = createStore({ fetch: fetchImpl })
   const seen = []
@@ -516,7 +516,7 @@ test('умолчания формы совпадают со схемой §2', (
   assert.equal(DEFAULT_CONFIG.balance.refreshSeconds, 0)
   assert.equal(DEFAULT_CONFIG.providers.timeoutMs, 20000)
   assert.equal(DEFAULT_CONFIG.providers.baseURL, 'https://ru.cheapvibecode.ru/v1')
-  assert.deepEqual(DEFAULT_CONFIG.features, { catalogSync: true, coefficients: true, balance: true })
+  assert.deepEqual(DEFAULT_CONFIG.features, { catalogSync: true, coefficients: true, balance: true, domainFallback: true })
   const draft = defaultsDraft()
   assert.equal(draft.values.intervalHours, 24)
   assert.equal(draft.values.provider, 'cheapvibecode')
@@ -613,6 +613,14 @@ test('черновик сравнивается с конфигом по нор�
   assert.equal(isDirty(withField(draft, 'keepModels', ['a']), config), true)
 })
 
+test('domainFallback сохраняется в черновике и теле конфига', () => {
+  const config = configFixture()
+  const draft = withFeature(createDraft(config), 'domainFallback', false)
+  assert.equal(draft.features.domainFallback, false)
+  assert.equal(isDirty(draft, config), true)
+  assert.equal(draftToConfig(draft, config).features.domainFallback, false)
+})
+
 test('readField берёт умолчание, когда ключа нет ни в группе, ни в 1.x', () => {
   const field = FIELD_LIST.find((item) => item.id === 'timeoutMs')
   assert.equal(readField({}, field), 20000)
@@ -632,11 +640,12 @@ test('coerceValue приводит списки и числа', () => {
 })
 
 test('readFeatures отдаёт умолчания без источников', () => {
-  assert.deepEqual(readFeatures(null, null), { catalogSync: true, coefficients: true, balance: true })
+  assert.deepEqual(readFeatures(null, null), { catalogSync: true, coefficients: true, balance: true, domainFallback: true })
   assert.deepEqual(readFeatures({ coefficients: false }, { features: { catalogSync: false } }), {
     catalogSync: false,
     coefficients: false,
     balance: true,
+    domainFallback: true,
   })
 })
 

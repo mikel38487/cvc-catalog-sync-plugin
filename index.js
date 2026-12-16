@@ -5,6 +5,8 @@
  * независимо группой `features`. Выключенная функция не регистрирует ничего:
  * её маршрут отвечает 404, таймер не создаётся, инструмент не появляется.
  * Страница настроек существует всегда — это и есть переключатель.
+ * Четвёртый переключатель `features.domainFallback` управляет автоматическим
+ * обходом доменов во всех трёх функциях и экспериментальной обёрткой модели.
  *
  * Все поля `Config` объявлены `.volatile()`, поэтому правка строки патча
  * приходит событием `loader/volatile-update` и применяется на лету: каркас
@@ -24,7 +26,6 @@ import * as coefficientsModule from './lib/coefficients.js'
 import { createCatalogCache } from './lib/cache.js'
 import {
   Config,
-  FEATURE_KEYS,
   featuresOf,
   normalizeConfig,
   readPluginConfig,
@@ -73,6 +74,9 @@ const MODULES = Object.freeze({
   coefficients: coefficientsModule,
   balance: balanceModule,
 })
+
+/** Ключи, у которых есть отдельный модуль для монтирования. */
+const MODULE_FEATURE_KEYS = Object.freeze(Object.keys(MODULES))
 
 /** Текст ошибки без предположения о её типе. */
 function messageOf(error) {
@@ -131,6 +135,7 @@ export function apply(ctx, config = {}) {
         configuredBaseURL: target.route.baseURL,
         endpoints: cfg.providers.endpoints,
         retries: cfg.providers.retries,
+        useAlternates: cfg.features.domainFallback === true,
         secret: key,
         signal,
         run: (baseURL) => fetchModels({ baseURL, key, timeoutMs: cfg.providers.timeoutMs, signal }),
@@ -174,7 +179,7 @@ export function apply(ctx, config = {}) {
     const cfg = current
     const { entry } = findProviderEntry(ctx, cfg.providers.entryId)
     const route = pickRoute(routesFromEntry(entry, cfg), cfg.catalog.provider)
-    return endpointCandidates(route?.baseURL ?? '', cfg.providers.endpoints)
+    return endpointCandidates(route?.baseURL ?? '', cfg.providers.endpoints, cfg.features.domainFallback === true)
   }
 
   /**
@@ -193,7 +198,7 @@ export function apply(ctx, config = {}) {
 
   /** Привести обёртку `fetch` в соответствие с флагом `providers.modelFallback`. */
   function syncModelFallback() {
-    const wanted = current.providers.modelFallback === true
+    const wanted = current.providers.modelFallback === true && current.features.domainFallback === true
     if (wanted && !modelFallback.installed()) {
       modelFallback.install()
       log('info', 'experimental model-request fallback installed on globalThis.fetch')
@@ -314,7 +319,7 @@ export function apply(ctx, config = {}) {
     // источник и для коэффициентов, поэтому их ожидающий ответ тоже снимаем.
     const remount = new Set()
     if (featuresChanged) {
-      for (const feature of FEATURE_KEYS) remount.add(feature)
+      for (const feature of MODULE_FEATURE_KEYS) remount.add(feature)
     } else {
       if (providersChanged || (previous.features.catalogSync === true && catalogChanged)) remount.add('catalogSync')
       if (previous.features.coefficients === true && catalogChanged) remount.add('coefficients')
@@ -324,7 +329,7 @@ export function apply(ctx, config = {}) {
         || (previous.features.balance === true && !sameConfig(previous.balance, next.balance))) remount.add('balance')
     }
     for (const feature of remount) unmountFeature(feature)
-    for (const feature of FEATURE_KEYS) {
+    for (const feature of MODULE_FEATURE_KEYS) {
       if (current.features[feature] === true) mountFeature(feature)
     }
     syncModelFallback()
@@ -366,7 +371,7 @@ export function apply(ctx, config = {}) {
   }, 'cvc-catalog-sync: state routes')
 
   // Первичное монтирование по текущему конфигу.
-  for (const feature of FEATURE_KEYS) {
+  for (const feature of MODULE_FEATURE_KEYS) {
     if (current.features[feature] === true) mountFeature(feature)
   }
   syncModelFallback()
@@ -381,7 +386,7 @@ export function apply(ctx, config = {}) {
   // Выключение плагина снимает всё, что зарегистрировали функции, включая
   // обёртку глобального `fetch`: чужой код не должен остаться на нашей подмене.
   ctx.effect(() => () => {
-    for (const feature of FEATURE_KEYS) unmountFeature(feature)
+    for (const feature of MODULE_FEATURE_KEYS) unmountFeature(feature)
     modelFallback.dispose()
     cache.clear()
   }, 'cvc-catalog-sync: feature teardown')

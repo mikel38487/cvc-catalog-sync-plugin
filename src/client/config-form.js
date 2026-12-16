@@ -13,7 +13,7 @@
  */
 
 /** Ключи функций, которые включает и выключает страница. */
-export const FEATURE_KEYS = Object.freeze(['catalogSync', 'coefficients', 'balance'])
+export const FEATURE_KEYS = Object.freeze(['catalogSync', 'coefficients', 'balance', 'domainFallback'])
 
 /**
  * Переключатели функций в порядке показа.
@@ -24,6 +24,7 @@ export const FEATURE_ITEMS = Object.freeze([
   { key: 'catalogSync', labelKey: 'featureCatalogSync', hintKey: 'featureCatalogSyncHint' },
   { key: 'coefficients', labelKey: 'featureCoefficients', hintKey: 'featureCoefficientsHint' },
   { key: 'balance', labelKey: 'featureBalance', hintKey: 'featureBalanceHint' },
+  { key: 'domainFallback', labelKey: 'featureDomainFallback', hintKey: 'featureDomainFallbackHint' },
 ])
 
 /**
@@ -95,7 +96,7 @@ export function fieldsOfGroup(groupId) {
  * страница должна работать и без дополнительного поля в ответе.
  */
 export const DEFAULT_CONFIG = Object.freeze({
-  features: Object.freeze({ catalogSync: true, coefficients: true, balance: true }),
+  features: Object.freeze({ catalogSync: true, coefficients: true, balance: true, domainFallback: true }),
   providers: Object.freeze({
     match: Object.freeze(['cheapvibecode.ru']),
     entryId: 'llm-pi-ai',

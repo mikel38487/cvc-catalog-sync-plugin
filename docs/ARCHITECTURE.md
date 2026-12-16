@@ -20,9 +20,13 @@ The plugin is a DSH bundle with a host half and a browser half in one npm packag
 - The **three functions** on top of that split are catalog sync, coefficients and
   balance. They are independent: each one can be off while the others work, and
   the settings page is the switchboard that stays present with all three off.
+- A fourth, cross-cutting switch is `features.domainFallback` (on by default). It
+  mounts no surface of its own; it decides whether those three functions and the
+  experimental model wrapper may use `providers.endpoints` instead of staying on
+  the route's current `baseURL`.
 
 The bundle patch `cordis.patch.yml` inserts one row, `cvc-catalog-sync`, with the
-three switches on. That row is also the configuration surface: the settings page
+four switches on. That row is also the configuration surface: the settings page
 edits the same row through `ctx.configEditor`.
 
 ## Module map
@@ -118,6 +122,7 @@ The schema has five groups. Defaults:
 | `features` | `catalogSync` | `true` | catalog sync on |
 | | `coefficients` | `true` | badges on |
 | | `balance` | `true` | balance on |
+| | `domainFallback` | `true` | failover switch: off restricts plugin requests and installer mirrors to the route `baseURL`, and the model wrapper is not installed |
 | `providers` | `match` | `['cheapvibecode.ru']` | host names that identify a CVC provider |
 | | `entryId` | `'llm-pi-ai'` | patch row that owns the provider routes |
 | | `apiKeyEnv` | `'CVC_DEEPSEEK_API_KEY'` | fallback credential name |
@@ -259,10 +264,12 @@ Rules the HTTP layer and `lib/cvc-api.js` keep everywhere:
 | `fetchLevels({ urls, retries, timeoutMs })` | `GET <installerUrl>`, no key, each URL in turn, then up to `retries` more attempts round-robin | the `reasoningLevels` map, the URL that answered and the attempt count |
 
 The installer is tried in the order of `catalog.installerUrls`, and the first one
-that answers with a parseable map wins. `lib/catalog-sync.js` mirrors every
-installer path onto each candidate origin before the call, so a dead `ru` host
-does not also mean a missing level map. The order is domain-major and starts with
-`endpointCandidates(route.baseURL, providers.endpoints)`: all installer paths on
+that answers with a parseable map wins. With `features.domainFallback` on,
+`lib/catalog-sync.js` mirrors every installer path onto each candidate origin
+before the call, so a dead `ru` host does not also mean a missing level map. The
+order is domain-major and starts with
+`endpointCandidates(route.baseURL, providers.endpoints, features.domainFallback)`:
+all installer paths on
 the domain the route currently uses, then all of them on the next one. After a
 manual endpoint switch the working domain is therefore tried first, not the `ru`
 one that `installerUrls` happens to list. If nothing answers, the error lists, per
@@ -275,7 +282,7 @@ OpenAI-compatible base (`…/v1`) while the balance endpoint lives one level up.
 provider text.
 
 Neither function walks the domains itself. `lib/fallback.js` owns that:
-`withEndpointFallback({ configuredBaseURL, endpoints, retries, signal, secret, run })`
+`withEndpointFallback({ configuredBaseURL, endpoints, retries, useAlternates, signal, secret, run })`
 calls `run(baseURL, attempt)` until it succeeds or the budget of `1 + retries` is
 spent, and returns `{ value, report }`. On failure it rethrows the last error with
 a non-enumerable `endpointReport` property, so `code` and `status` survive. Only
@@ -283,6 +290,16 @@ a non-enumerable `endpointReport` property, so `code` and `status` survive. Only
 stops the walk. The report is
 `{ configuredBaseURL, usedBaseURL, usedDomain, fallback, attempts: [{baseURL,
 domain, ok, code?, status?, error?}] }` and carries no key and no upstream body.
+
+`useAlternates: false` on `withEndpointFallback`, like the third argument of
+`endpointCandidates`, keeps only `configuredBaseURL`: the retry budget still
+repeats that address, but no other domain is tried and the report's `fallback`
+stays false. `mirrorInstallerUrls(urls, endpoints, false)` also adds no origin
+from `catalog.installerUrls`; `loadLevels` passes the flag and does not fall back
+to `providers.endpoints` or the source URLs when the resulting list is empty.
+All call sites pass `features.domainFallback` there. The model wrapper's
+candidate list is gated the same way, and `index.js` installs the wrapper only
+when both `features.domainFallback` and `providers.modelFallback` are true.
 
 ## The route contract
 
@@ -448,7 +465,7 @@ failed and no provider row exists, neutral when no CVC route is configured at al
 when none did.
 
 `store.js` is the single client-side source of truth. It starts with the schema
-defaults (all three functions on), loads `GET /cvc/state`, publishes changes to
+defaults (three functions and automatic domain fallback on), loads `GET /cvc/state`, publishes changes to
 subscribers, and updates itself from the answer of `PUT /cvc/config` and
 `POST /cvc/run` without a second round trip. A feature change is detected by a
 short key of the three booleans, which is what wakes the toggles that mount and
@@ -548,8 +565,12 @@ Shared fakes (React, DOM, `configEditor`) live in `test/helpers/`.
   коэффициенты и баланс. Они независимы: каждая может быть выключена, пока
   работают остальные, а страница настроек — это коммутатор, который остаётся на
   месте при всех трёх выключенных.
+- Четвёртый, сквозной переключатель — `features.domainFallback` (включён по
+  умолчанию). Своей поверхности он не монтирует: он решает, могут ли эти три
+  функции и экспериментальная обёртка модели использовать `providers.endpoints`
+  вместо текущего `baseURL` маршрута.
 
-Патч бандла `cordis.patch.yml` вставляет одну строку `cvc-catalog-sync` с тремя
+Патч бандла `cordis.patch.yml` вставляет одну строку `cvc-catalog-sync` с четырьмя
 включёнными переключателями. Эта же строка — поверхность конфигурации: страница
 настроек правит её через `ctx.configEditor`.
 
@@ -645,6 +666,7 @@ test/*.mjs                   наборы node --test
 | `features` | `catalogSync` | `true` | синхронизация каталога включена |
 | | `coefficients` | `true` | бейджи включены |
 | | `balance` | `true` | баланс включён |
+| | `domainFallback` | `true` | переключатель обхода: выключенный ограничивает запросы плагина и зеркала установщика текущим `baseURL` маршрута и не ставит обёртку модели |
 | `providers` | `match` | `['cheapvibecode.ru']` | хосты, по которым узнаётся провайдер CVC |
 | | `entryId` | `'llm-pi-ai'` | строка патча с маршрутами провайдеров |
 | | `apiKeyEnv` | `'CVC_DEEPSEEK_API_KEY'` | запасное имя ключа |
@@ -788,10 +810,12 @@ test/*.mjs                   наборы node --test
 | `fetchLevels({ urls, retries, timeoutMs })` | `GET <адрес установщика>`, без ключа, по очереди, затем до `retries` попыток по кругу | карта `reasoningLevels`, ответивший адрес и число попыток |
 
 Установщик пробуется в порядке `catalog.installerUrls`, и побеждает первый, что
-ответил разбираемой картой. Перед вызовом `lib/catalog-sync.js` зеркалит каждый
-путь установщика на все origin-кандидаты, поэтому лежащий `ru`-хост не означает
-ещё и отсутствие карты уровней. Порядок идёт по доменам и начинается с
-`endpointCandidates(route.baseURL, providers.endpoints)`: сначала все пути
+ответил разбираемой картой. При включённом `features.domainFallback` перед
+вызовом `lib/catalog-sync.js` зеркалит каждый путь установщика на все
+origin-кандидаты, поэтому лежащий `ru`-хост не означает ещё и отсутствие карты
+уровней. Порядок идёт по доменам и начинается с
+`endpointCandidates(route.baseURL, providers.endpoints, features.domainFallback)`:
+сначала все пути
 установщика на домене, который маршрут использует сейчас, затем все на следующем.
 Поэтому после ручного переключения первым пробуется живой домен, а не `ru`,
 который просто перечислен в `installerUrls`. Если не ответил ни один, ошибка
@@ -804,7 +828,7 @@ OpenAI-совместимой базой (`…/v1`), а эндпоинт бал�
 попасть текст провайдера.
 
 Сами функции домены не обходят — это делает `lib/fallback.js`:
-`withEndpointFallback({ configuredBaseURL, endpoints, retries, signal, secret, run })`
+`withEndpointFallback({ configuredBaseURL, endpoints, retries, useAlternates, signal, secret, run })`
 вызывает `run(baseURL, attempt)`, пока тот не ответит или не кончится бюджет
 `1 + retries`, и возвращает `{ value, report }`. При неудаче пробрасывается
 последняя ошибка с неперечислимым свойством `endpointReport`, поэтому её `code` и
@@ -812,6 +836,16 @@ OpenAI-совместимой базой (`…/v1`), а эндпоинт бал�
 502/503/504/520–530; отмена сигнала прекращает обход. Отчёт имеет форму
 `{ configuredBaseURL, usedBaseURL, usedDomain, fallback, attempts: [{baseURL,
 domain, ok, code?, status?, error?}] }` и не содержит ни ключа, ни тела апстрима.
+
+`useAlternates: false` у `withEndpointFallback` и третий аргумент
+`endpointCandidates` оставляют только `configuredBaseURL`: бюджет повторов
+по-прежнему повторяет этот адрес, но другой домен не пробуется, а `fallback` в
+отчёте остаётся false. `mirrorInstallerUrls(urls, endpoints, false)` тоже не
+добавляет origin из `catalog.installerUrls`; `loadLevels` передаёт туда флаг и не
+подставляет `providers.endpoints` или исходные URL, если список зеркал пуст.
+Все места вызова передают туда `features.domainFallback`. Список кандидатов
+обёртки модели ограничен так же, а `index.js` ставит её только когда включены оба
+флага — `features.domainFallback` и `providers.modelFallback`.
 
 ## Контракт маршрутов
 
@@ -962,7 +996,7 @@ displayName, contextWindow}` и отдаёт это на `GET /cvc/coefficients`
 
 Страница регистрируется в двух местах одним компонентом: секцией настроек и
 блоком на странице плагина. В списке плагинов блок просит `view: 'summary'` и
-рисует одну строку, потому что полная форма там не помещается. Три переключателя
+рисует одну строку, потому что полная форма там не помещается. Четыре переключателя
 функций — кнопки с `role="switch"` и `aria-checked`, поэтому экранный диктор
 объявляет их переключателями вкл/выкл, а не кнопками.
 
@@ -975,7 +1009,7 @@ displayName, contextWindow}` и отдаёт это на `GET /cvc/coefficients`
 часть; `err`, когда ни один.
 
 `store.js` — единственный источник истины на клиенте. Он стартует с умолчаний
-схемы (все три функции включены), загружает `GET /cvc/state`, публикует
+схемы (три функции и автоматический фолбэк включены), загружает `GET /cvc/state`, публикует
 изменения подписчикам и обновляется из ответа `PUT /cvc/config` и
 `POST /cvc/run` без второго запроса. Смену набора функций он замечает по
 короткому ключу из трёх булевых значений — это и будит переключатели, которые

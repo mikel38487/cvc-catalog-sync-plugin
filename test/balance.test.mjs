@@ -100,12 +100,12 @@ function queuedFetch(queue) {
  * `deps.api` — настоящий `lib/cvc-api.js`, каркас передаёт его как есть; сеть
  * заменяется через `deps.fetchImpl`, чтобы проверялся реальный путь запроса.
  *
- * @param {{ routes?: Array<object>, credentials?: Record<string, string>, fetchedAt?: () => number }} [options]
+ * @param {{ routes?: Array<object>, credentials?: Record<string, string>, fetchedAt?: () => number, config?: object, fetchImpl?: Function }} [options]
  */
 function makeDeps(options = {}) {
   const router = httpModule.createRouter({ prefix: '/cvc' })
   const logs = []
-  const config = normalizeConfig({})
+  const config = options.config ?? normalizeConfig({})
   const credentials = options.credentials ?? KEYS
   const paths = []
   const deps = Object.freeze({
@@ -253,6 +253,25 @@ test('readRoute: ru-домен не ответил — баланс читает
     'https://ru.cheapvibecode.ru/v1/balance',
     'https://cheapvibecode.ru/v1/balance',
   ])
+})
+
+test('readRoute: domainFallback=false — только адрес маршрута, повторы остаются на нём', async () => {
+  const urls = []
+  const fetchImpl = async (url) => {
+    urls.push(String(url))
+    throw new Error('socket closed')
+  }
+  const config = normalizeConfig({ features: { domainFallback: false }, providers: { retries: 3 } })
+  const { deps } = makeDeps({ fetchImpl, config })
+  const row = await readRoute(createBalanceTracker(), deps, ROUTE_A)
+  assert.equal(row.balanceUnits, null)
+  assert.equal(row.balanceError.startsWith('network'), true)
+  assert.equal(row.attempts, 4, 'retries остаются, но не уводят на другой домен')
+  assert.deepEqual(row.attemptDomains, ['ru.cheapvibecode.ru'])
+  assert.equal(row.usedDomain, '')
+  assert.equal(row.fallback, false)
+  assert.equal(row.baseURL, 'https://ru.cheapvibecode.ru', 'сохранённый адрес не подменён')
+  assert.deepEqual(urls, Array(4).fill('https://ru.cheapvibecode.ru/v1/balance'))
 })
 
 test('readRoute: отказ авторизации не повторяется на запасном домене', async () => {

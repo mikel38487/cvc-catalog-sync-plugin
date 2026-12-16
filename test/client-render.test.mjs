@@ -798,16 +798,17 @@ test('страница показывает загрузку, пока конф�
   env.restore()
 })
 
-test('три переключателя с role=switch и aria-checked отражают функции', async () => {
+test('четыре переключателя с role=switch и aria-checked отражают функции', async () => {
   const env = await mountPlugin({ responses: [stateResponse({ features: { coefficients: false } })] })
   const section = findRegistration(env.registered, 'settings.section')
   const rendered = renderRegistration(env, section, {})
   const switches = findAll(rendered.tree, (node) => node.props?.role === 'switch' && node.props?.['data-feature'] !== undefined)
-  assert.equal(switches.length, 3)
+  assert.equal(switches.length, 4)
   const byFeature = new Map(switches.map((node) => [node.props['data-feature'], node.props['aria-checked']]))
   assert.equal(byFeature.get('catalogSync'), true)
   assert.equal(byFeature.get('coefficients'), false)
   assert.equal(byFeature.get('balance'), true)
+  assert.equal(byFeature.get('domainFallback'), true)
   rendered.unmount()
   env.stop()
   env.restore()
