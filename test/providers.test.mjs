@@ -11,10 +11,13 @@ import {
   LLM_ENTRY_NAME,
   apiKeyFor,
   findProviderEntry,
+  findProviderRow,
   hostMatches,
   hostOf,
   matchesProvider,
   pickRoute,
+  resolveCatalogRoute,
+  resolveCatalogTarget,
   resolveKey,
   resolveRoutes,
   rowIdMatches,
@@ -161,6 +164,32 @@ test('findProviderEntry сообщает причину, когда строки
   assert.match(empty.notes.join(' '), /no provider routes/)
 })
 
+test('findProviderRow: пустая строка llm-pi-ai не прячет переименованную строку с маршрутами', () => {
+  const empty = { options: { id: 'llm-pi-ai', name: LLM_ENTRY_NAME, config: {} } }
+  const renamed = llmRow({ mycvc: CVC }, 'my-llm')
+  assert.equal(findProviderRow(makeCtx({ entries: [empty, renamed] }), 'llm-pi-ai'), renamed)
+  assert.equal(findProviderRow(makeCtx({ entries: [empty] }), 'llm-pi-ai'), empty, 'пустая строка — цель онбординга')
+})
+
+test('findProviderRow: две строки с маршрутами — неоднозначность, а не первая попавшаяся', () => {
+  const a = llmRow({ alpha: CVC }, 'group-a:llm-pi-ai')
+  const b = llmRow({ beta: CVC }, 'group-b:llm-pi-ai')
+  assert.equal(findProviderRow(makeCtx({ entries: [a, b] }), 'llm-pi-ai'), undefined)
+  assert.equal(findProviderRow(makeCtx({ entries: [a, b] }), 'llm-pi-ai', normalizeConfig({})), undefined)
+  const exact = llmRow({ alpha: CVC })
+  const named = llmRow({ beta: CVC }, 'my-llm')
+  assert.equal(findProviderRow(makeCtx({ entries: [exact, named] }), 'llm-pi-ai'), undefined)
+})
+
+test('findProviderRow: из двух строк выбирается та, где реально есть CVC-маршрут', () => {
+  const other = llmRow({ other: { baseURL: 'https://other.example/v1', models: [] } })
+  const cvc = llmRow({ mycvc: CVC }, 'my-llm')
+  const ctx = makeCtx({ entries: [other, cvc] })
+  assert.equal(findProviderRow(ctx, 'llm-pi-ai', normalizeConfig({})), cvc)
+  const hint = normalizeConfig({ catalog: { provider: 'other' } })
+  assert.equal(findProviderRow(ctx, 'llm-pi-ai', hint), other, 'подсказка на не-CVC маршрут выбирает его строку, а не чужую')
+})
+
 test('apiKeyFor: своё имя важнее общего', () => {
   const config = normalizeConfig({ providers: { apiKeyEnv: 'GLOBAL_KEY' } })
   assert.equal(apiKeyFor({ apiKeyEnv: 'OWN_KEY' }, config), 'OWN_KEY')
@@ -173,6 +202,83 @@ test('pickRoute находит маршрут по имени или берёт 
   assert.equal(pickRoute(routes, 'b').provider, 'b')
   assert.equal(pickRoute(routes, 'missing').provider, 'a')
   assert.equal(pickRoute([], 'a'), undefined)
+})
+
+test('resolveCatalogRoute: подсказка по имени, если маршрут — CVC', () => {
+  const ctx = makeCtx({ entries: [llmRow({ mycvc: CVC, other: { baseURL: 'https://other.example/v1' } })] })
+  const entry = ctx.get('configEditor').entries()[0]
+  const config = normalizeConfig({ catalog: { provider: 'mycvc' } })
+  const resolved = resolveCatalogRoute(entry, config)
+  assert.equal(resolved.reason, 'named')
+  assert.equal(resolved.route.provider, 'mycvc')
+  assert.deepEqual(resolved.candidates, ['mycvc'])
+  assert.equal(resolved.error, '')
+})
+
+test('resolveCatalogRoute: переименованный единственный маршрут находится по baseURL', () => {
+  const ctx = makeCtx({ entries: [llmRow({ mycvc: CVC, other: { baseURL: 'https://other.example/v1' } })] })
+  const entry = ctx.get('configEditor').entries()[0]
+  for (const provider of ['', 'cheapvibecode']) {
+    const resolved = resolveCatalogRoute(entry, normalizeConfig({ catalog: { provider } }))
+    assert.equal(resolved.reason, 'single', `hint="${provider}"`)
+    assert.equal(resolved.route.provider, 'mycvc')
+    assert.equal(resolved.error, '')
+  }
+})
+
+test('resolveCatalogRoute: несколько CVC-маршрутов без подсказки — ambiguous', () => {
+  const ctx = makeCtx({
+    entries: [llmRow({ a: CVC, b: { ...CVC, baseURL: 'https://cheapvibecode.ru/v1' } })],
+  })
+  const entry = ctx.get('configEditor').entries()[0]
+  const resolved = resolveCatalogRoute(entry, normalizeConfig({}))
+  assert.equal(resolved.route, undefined)
+  assert.equal(resolved.reason, 'ambiguous')
+  assert.deepEqual(resolved.candidates, ['a', 'b'])
+  assert.match(resolved.error, /several CVC provider routes/)
+  assert.match(resolved.error, /set catalog\.provider/)
+})
+
+test('resolveCatalogRoute: подсказка выбирает один из нескольких CVC-маршрутов', () => {
+  const ctx = makeCtx({
+    entries: [llmRow({ a: CVC, b: { ...CVC, baseURL: 'https://cheapvibecode.ru/v1' } })],
+  })
+  const entry = ctx.get('configEditor').entries()[0]
+  const resolved = resolveCatalogRoute(entry, normalizeConfig({ catalog: { provider: 'b' } }))
+  assert.equal(resolved.reason, 'named')
+  assert.equal(resolved.route.provider, 'b')
+})
+
+test('resolveCatalogRoute: нет CVC-маршрутов — none с перечнем providers.match', () => {
+  const ctx = makeCtx({ entries: [llmRow({ other: { baseURL: 'https://other.example/v1' } })] })
+  const entry = ctx.get('configEditor').entries()[0]
+  const resolved = resolveCatalogRoute(entry, normalizeConfig({}))
+  assert.equal(resolved.route, undefined)
+  assert.equal(resolved.reason, 'none')
+  assert.match(resolved.error, /no CVC provider route found in "llm-pi-ai" by baseURL/)
+  assert.match(resolved.error, /cheapvibecode\.ru/)
+})
+
+test('resolveCatalogRoute: подсказка на существующий не-CVC маршрут — not-cvc', () => {
+  const ctx = makeCtx({ entries: [llmRow({ mycvc: CVC, other: { baseURL: 'https://other.example/v1' } })] })
+  const entry = ctx.get('configEditor').entries()[0]
+  const resolved = resolveCatalogRoute(entry, normalizeConfig({ catalog: { provider: 'other' } }))
+  assert.equal(resolved.route, undefined)
+  assert.equal(resolved.reason, 'not-cvc')
+  assert.match(resolved.error, /provider route "other" is not a CVC route/)
+  assert.match(resolved.error, /https:\/\/other\.example\/v1/)
+})
+
+test('resolveCatalogTarget: цель для переименованного маршрута и отсутствие цели без него', () => {
+  const ctx = makeCtx({ entries: [llmRow({ mycvc: CVC })] })
+  const entry = ctx.get('configEditor').entries()[0]
+  const found = resolveCatalogTarget(entry, normalizeConfig({}))
+  assert.equal(found.route.provider, 'mycvc')
+  assert.equal(found.target.route.provider, 'mycvc')
+  assert.equal(found.target.route.baseURL, CVC.baseURL)
+  const missing = resolveCatalogTarget(undefined, normalizeConfig({}))
+  assert.equal(missing.target, undefined)
+  assert.equal(missing.reason, 'none')
 })
 
 test('resolveKey отдаёт значение из credentials', async () => {

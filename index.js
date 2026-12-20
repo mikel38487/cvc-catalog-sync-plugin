@@ -32,14 +32,15 @@ import {
   sameConfig,
 } from './lib/config.js'
 import * as apiModule from './lib/cvc-api.js'
-import { CvcApiError, fetchModels } from './lib/cvc-api.js'
+import { CvcApiError, fetchLevels, fetchModels } from './lib/cvc-api.js'
 import { endpointCandidates, withEndpointFallback } from './lib/fallback.js'
 import * as httpModule from './lib/http.js'
 import { CVC_PREFIX, createRouter, methodNotAllowed, sendJson } from './lib/http.js'
 import { createModelFallback } from './lib/model-fallback.js'
+import { installOnboardingRoutes } from './lib/onboarding.js'
 import * as providersModule from './lib/providers.js'
 import {
-  apiKeyFor, catalogTarget, findEditableRow, findProviderEntry, pickRoute,
+  apiKeyFor, catalogTarget, findProviderEntry, findProviderRow, resolveCatalogTarget,
   resolveKey, resolveRoutes, routesFromEntry, sameCatalogTarget,
 } from './lib/providers.js'
 import { createStateStore, installStateRoutes } from './lib/state.js'
@@ -156,18 +157,30 @@ export function apply(ctx, config = {}) {
     return cache
   }
 
+  /**
+   * Цель чтения каталога: сначала редактируемая строка, затем строка-владелец
+   * маршрутов (например, внутри include-группы). Маршрут ищется по baseURL,
+   * а `catalog.provider` служит только подсказкой по имени.
+   */
+  function resolveReadTarget(cfg) {
+    const entry = findProviderRow(ctx, cfg.providers.entryId, cfg)
+    return resolveCatalogTarget(entry, cfg)
+  }
+
   /** Коэффициенты могут использовать запасной маршрут; запись каталога — нет. */
   async function coefficientsCacheRead() {
     const cfg = current
-    const wanted = cfg.catalog.provider
-    const exact = catalogTarget(findEditableRow(ctx, cfg.providers.entryId), cfg, wanted)
-    if (exact !== undefined) return cacheFor(exact).get()
-
+    const selection = resolveReadTarget(cfg)
+    if (selection.target !== undefined) return cacheFor(selection.target).get()
+    // Чтение каталога для коэффициентов безопасно и на запасном CVC-маршруте:
+    // это только GET /models, запись идёт строго в выбранный маршрут.
     const { entry } = findProviderEntry(ctx, cfg.providers.entryId)
-    const route = pickRoute(routesFromEntry(entry, cfg), wanted)
-    const fallback = route === undefined ? undefined : catalogTarget(entry, cfg, route.provider)
+    const fallbackRoute = routesFromEntry(entry, cfg)[0]
+    const fallback = fallbackRoute === undefined ? undefined : catalogTarget(entry, cfg, fallbackRoute.provider)
     if (fallback !== undefined) return cacheFor(fallback).get()
-    throw new CvcApiError('no-route', `provider route "${wanted}" is not configured in "${cfg.providers.entryId}"`)
+    throw new CvcApiError('no-route', selection.error.length > 0
+      ? selection.error
+      : `no CVC provider route is configured in "${cfg.providers.entryId}"`)
   }
 
   /**
@@ -177,9 +190,12 @@ export function apply(ctx, config = {}) {
    */
   function modelEndpointCandidates() {
     const cfg = current
-    const { entry } = findProviderEntry(ctx, cfg.providers.entryId)
-    const route = pickRoute(routesFromEntry(entry, cfg), cfg.catalog.provider)
-    return endpointCandidates(route?.baseURL ?? '', cfg.providers.endpoints, cfg.features.domainFallback === true)
+    const entry = findProviderRow(ctx, cfg.providers.entryId, cfg)
+    const selection = resolveCatalogTarget(entry, cfg)
+    // Неоднозначность или подсказка на не-CVC маршрут — не повод молча выбрать
+    // другой домен: без разрешённого маршрута обёртка не перехватывает запросы.
+    if (selection.route === undefined) return []
+    return endpointCandidates(selection.route.baseURL, cfg.providers.endpoints, cfg.features.domainFallback === true)
   }
 
   /**
@@ -353,6 +369,15 @@ export function apply(ctx, config = {}) {
         onEndpointChange: () => {
           cachedTarget = undefined
           cache.clear()
+        },
+      }),
+      installOnboardingRoutes(router, {
+        ctx,
+        readConfig: () => current,
+        api: { fetchModels, fetchLevels },
+        log: (level, message) => {
+          if (level === 'warn') log('warn', message)
+          else log('info', message)
         },
       }),
       router.register('health', (req, res) => {

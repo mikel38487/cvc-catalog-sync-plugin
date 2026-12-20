@@ -131,7 +131,7 @@ The schema has five groups. Defaults:
 | | `retries` | `5` | additional attempts, integer `0..10`, so up to `1 + retries` per request |
 | | `modelFallback` | `true` | experimental interception of model-request connection failures |
 | | `timeoutMs` | `20000` | per-request timeout |
-| `catalog` | `provider` | `'cheapvibecode'` | route key whose `models` are written |
+| `catalog` | `provider` | `''` | optional route-name hint; empty means the route is resolved by `baseURL` (`providers.match`) |
 | | `autoSync` | `true` | startup run plus interval runs |
 | | `intervalHours` | `24` | `0` turns the timer off |
 | | `startupDelayMs` | `5000` | pause before the first automatic run |
@@ -163,13 +163,35 @@ Two behaviours sit in `lib/config.js` rather than in the consumers:
 `lib/providers.js` answers one question: which `cheapvibecode.ru` routes exist on
 the `llm-pi-ai` row, and how is each one's key named?
 
-`ctx.configEditor.entries()` supplies the live addressable rows. Catalog sync
-requires the exact `providers.entryId` (`llm-pi-ai` by default), or one
-unambiguous group-prefixed match when there is no exact id. It does not look up
-a substitute by package name. In that row, `catalog.provider` must identify an
-HTTPS route whose host is in `providers.match` or is a subdomain of one of those
-hosts. The same target supplies the catalog URL and credential reference and
-is used to write the models.
+`ctx.configEditor.entries()` supplies the live addressable rows. `findProviderRow`
+selects the row that actually carries `providers`: an exact `providers.entryId`
+row (`llm-pi-ai` by default), a group-prefixed match, or a row whose `name` is
+`@deepseek-ai/dsh-llm-pi-ai` (that is row discovery, not provider identity).
+When several rows carry `providers`, a non-empty `catalog.provider` hint picks
+the row that contains that provider name; otherwise the only row with a CVC
+route (`providers.match`) wins. If neither decides, the rows are ambiguous and
+no row is selected. Only when no row carries `providers` at all is the empty
+declarative `llm-pi-ai` row used — the fresh-profile case onboarding fills.
+When there is no row at all, onboarding inserts it through
+`configEditor.insert()`; if rows exist but none can be selected, onboarding
+answers `409` before any network request or credential write.
+
+Inside that row a CVC route is any HTTPS route whose host is in
+`providers.match` or is a subdomain of one of those hosts. `catalog.provider`
+is only a **hint by name**, not the primary key:
+
+- a hint that names an existing CVC route picks that route;
+- a hint that names an existing route which is not CVC is a `not-cvc` conflict —
+  another route is never substituted silently;
+- a missing or stale hint (the provider was renamed) with exactly one matching
+  CVC route selects that route;
+- no matching route is `none`; several matching routes without a hint are
+  `ambiguous` and list the candidates in the `409` message.
+
+`resolveCatalogRoute()` implements these rules; `resolveCatalogTarget()` adds
+the editability check (`catalogTarget()`). Catalog sync, state/endpoint,
+coefficients and the model wrapper use this resolver. The same target supplies
+the catalog URL and credential reference and is used to write the models.
 
 `apiKeyFor(route, cfg)` returns the route's own `apiKeyEnv` when it has one and
 the global `providers.apiKeyEnv` otherwise. `resolveKey(ctx, ref)` resolves that
@@ -179,10 +201,12 @@ key is not configured for this provider" instead of sending an empty `Bearer`.
 Nothing else is accepted: the plugin does not read `.env` or the process
 environment itself, that is the credential service's job.
 
-The read-only coefficient path may look up the adapter by package name or use
-another matching CVC route if no exact target is available. A fallback for
-coefficients never supplies data for a catalog write. Balance enumerates CVC
-routes rather than selecting a catalog write target.
+The read-only coefficient path may use another matching CVC route if no exact
+target is available: it only fetches `GET /models` for prices, never writes. A
+fallback for coefficients never supplies data for a catalog write. The model
+request wrapper gets no candidates at all when the route is ambiguous or the
+hint names a non-CVC route, so it does not pick a domain on its own. Balance
+enumerates CVC routes rather than selecting a catalog write target.
 
 All three functions use this one module. Before 2.0.0 the catalog plugin, the
 coefficient plugin and the balance plugin each had their own discovery code, and
@@ -305,9 +329,10 @@ when both `features.domainFallback` and `providers.modelFallback` are true.
 
 | Method | Path | Body | Answer |
 | --- | --- | --- | --- |
-| `GET` | `/cvc/state` | — | `{version, features, config, configShape, status, lastRun, patchPath, rowId, endpoint, lastBalance, lastModelRequest}` |
-| `PUT` | `/cvc/config` | `{config}` | `{ok, config, features, configShape, endpoint, lastBalance, lastModelRequest}`, or `400` with `fields` |
-| `POST` | `/cvc/endpoint` | `{baseURL}` | `{ok, config, features, endpoint, lastBalance, lastModelRequest}`; `400` when the address is not in `providers.endpoints`, `409` when the row or the route is missing or ambiguous |
+| `GET` | `/cvc/state` | — | `{version, features, config, configShape, status, lastRun, patchPath, rowId, endpoint, lastBalance, lastModelRequest, onboarding}` |
+| `PUT` | `/cvc/config` | `{config}` | `{ok, config, features, configShape, endpoint, lastBalance, lastModelRequest, onboarding}`, or `400` with `fields` |
+| `POST` | `/cvc/endpoint` | `{baseURL}` | `{ok, config, features, endpoint, lastBalance, lastModelRequest, onboarding}`; `400` when the address is not in `providers.endpoints`, `409` when the row or the route is missing or ambiguous |
+| `POST` | `/cvc/onboard` | `{apiKey?, provider?, baseURL?, defaultModel?, reasoningEffort?, setDefault?}` | `{ok, provider, baseURL, usedBaseURL, created, models, levelsSource, defaultModel, reasoningEffort, keyStored, warnings}` |
 | `POST` | `/cvc/run` | `{action: 'plan' \| 'apply', force?}` | the run result |
 | `GET` | `/cvc/coefficients` | — | `{models: [{id, displayName, multiplier, fastMultiplier, contextWindow}], providers, fetchedAt, stale}` |
 | `GET` | `/cvc/balance` | — | `{providers: [{provider, displayName, baseURL, apiKeyEnv, keySet, balanceUnits, spentSinceLast, balanceError, usedBaseURL, usedDomain, fallback, attempts, attemptDomains}], fetchedAt}` |
@@ -319,10 +344,14 @@ when both `features.domainFallback` and `providers.modelFallback` are true.
 (`lib/balance.js#lastBalanceSnapshot`) or `null`; reading `/cvc/state` never
 spends a balance request. `lastModelRequest` is the report of the last
 intercepted model request from `lib/model-fallback.js`, or `null`.
+`onboarding` is `{routeConfigured, provider, baseURL, apiKeyRef, keyConfigured,
+keySource, keyWritable, candidates, hint}` from `readOnboardingState()`; it
+describes the credential reference through `ctx.credentials.describe()` and
+never carries the key.
 
 `PUT /cvc/config` writes the plugin row; `POST /cvc/run` writes models and the
 allowlist only for `apply`; `POST /cvc/endpoint` writes one `baseURL` of the
-`catalog.provider` route. All three use `ctx.configEditor.edit()`. The profile
+resolved CVC route. All three use `ctx.configEditor.edit()`. The profile
 override replaces the row config rather than merging with the bundle config.
 Saving the defaults removes the override and restores the inherited config.
 A successful `PUT` returns the configuration running after Loader reconciliation.
@@ -342,6 +371,7 @@ what is active; do not assume the write was undone.
 | what does a badge say? | `lib/coefficients.js` (host) and `src/client/coefficients.js` (drawing) | the host decides the number, the browser decides the pixel |
 | is a balance reading an expense? | `lib/balance.js` | the previous reading is process state, and only the host holds it |
 | how does the page look? | `src/client/settings.js` + `css.js` + `i18n.js` | the browser half owns the rendering and the wording |
+| how is a fresh profile connected? | `lib/onboarding.js` | one host action validates the key, writes the route, stores the key in credentials and sets the default model |
 
 ## Catalog sync
 
@@ -675,7 +705,7 @@ test/*.mjs                   наборы node --test
 | | `retries` | `5` | дополнительные попытки, целое `0..10`, итого до `1 + retries` на запрос |
 | | `modelFallback` | `true` | экспериментальный перехват сетевых сбоев запросов к модели |
 | | `timeoutMs` | `20000` | таймаут одного запроса |
-| `catalog` | `provider` | `'cheapvibecode'` | ключ маршрута, чьи `models` записываются |
+| `catalog` | `provider` | `''` | необязательная подсказка по имени маршрута; пусто — маршрут ищется по `baseURL` (`providers.match`) |
 | | `autoSync` | `true` | прогон при старте и по интервалу |
 | | `intervalHours` | `24` | `0` выключает таймер |
 | | `startupDelayMs` | `5000` | пауза перед первым автоматическим прогоном |
@@ -708,13 +738,36 @@ test/*.mjs                   наборы node --test
 `lib/providers.js` отвечает на один вопрос: какие маршруты `cheapvibecode.ru`
 есть в строке `llm-pi-ai` и как называется ключ каждого?
 
-`ctx.configEditor.entries()` возвращает действующие адресуемые строки. Для
-синхронизации нужен точный `providers.entryId` (по умолчанию `llm-pi-ai`) или,
-если точного id нет, единственное совпадение с префиксом группы. По имени
-пакета строка не подбирается. В этой строке `catalog.provider` должен указывать
-на маршрут HTTPS, чей хост входит в `providers.match` или является поддоменом
-одного из перечисленных хостов. Этот же маршрут задаёт ссылку на ключ, адрес
-чтения и цель записи моделей.
+`ctx.configEditor.entries()` возвращает действующие адресуемые строки.
+`findProviderRow` выбирает строку, которая реально несёт `providers`: точный
+`providers.entryId` (по умолчанию `llm-pi-ai`), совпадение с префиксом группы
+или строку с `name` `@deepseek-ai/dsh-llm-pi-ai` (это поиск строки, а не
+определение провайдера). Если строк с `providers` несколько, непустая подсказка
+`catalog.provider` выбирает строку, где есть названное имя провайдера; иначе
+побеждает единственная строка, где реально есть CVC-маршрут (`providers.match`).
+Если не решает ни то ни другое — неоднозначность, и строка не выбирается.
+Только когда строк с `providers` нет вовсе, берётся пустая декларативная
+строка `llm-pi-ai` — случай чистого профиля, который заполняет онбординг.
+Если строки нет совсем, онбординг вставляет её через `configEditor.insert()`;
+если строки есть, но выбрать нельзя, онбординг отвечает `409` до сетевого
+запроса и до записи ключа.
+
+Внутри строки CVC-маршрутом считается любой HTTPS-маршрут, чей хост входит в
+`providers.match` или является поддоменом одного из перечисленных хостов.
+`catalog.provider` — только **подсказка по имени**, а не основной ключ:
+
+- подсказка, называющая существующий CVC-маршрут, выбирает его;
+- подсказка, называющая существующий маршрут, который не является CVC, — это
+  конфликт `not-cvc`: другой маршрут молча не подставляется;
+- отсутствующая или устаревшая подсказка (провайдера переименовали) при ровно
+  одном подходящем CVC-маршруте выбирает этот маршрут;
+- нет подходящего маршрута — `none`; несколько подходящих без подсказки —
+  `ambiguous`, и в тексте `409` перечислены кандидаты.
+
+Эти правила реализует `resolveCatalogRoute()`; `resolveCatalogTarget()` добавляет
+проверку редактируемости (`catalogTarget()`). Ими пользуются синхронизация
+каталога, состояние/переключатель домена, коэффициенты и обёртка модели. Этот же
+маршрут задаёт ссылку на ключ, адрес чтения и цель записи моделей.
 
 `apiKeyFor(route, cfg)` возвращает собственный `apiKeyEnv` маршрута, если он
 есть, иначе общий `providers.apiKeyEnv`. `resolveKey(ctx, ref)` разрешает это имя
@@ -724,9 +777,11 @@ test/*.mjs                   наборы node --test
 Другого не принимается: плагин не читает `.env` и переменные окружения сам — это
 работа сервиса ключей.
 
-Для чтения коэффициентов можно искать по имени пакета адаптера или выбрать
-другой подходящий маршрут CVC, если точного нет. Запасной маршрут для
-коэффициентов не становится источником данных для записи каталога. Баланс
+Для чтения коэффициентов можно выбрать другой подходящий маршрут CVC, если
+точного нет: это только `GET /models` ради цен, без записи. Запасной маршрут
+для коэффициентов не становится источником данных для записи каталога. Обёртка
+запросов к модели не получает кандидатов вовсе, если маршрут неоднозначен или
+подсказка указывает на не-CVC маршрут: сама она домен не выбирает. Баланс
 перечисляет маршруты CVC и не выбирает цель записи каталога.
 
 Все три функции используют этот один модуль. До 2.0.0 у плагина каталога, у
@@ -851,9 +906,10 @@ domain, ok, code?, status?, error?}] }` и не содержит ни ключа
 
 | Метод | Путь | Тело | Ответ |
 | --- | --- | --- | --- |
-| `GET` | `/cvc/state` | — | `{version, features, config, configShape, status, lastRun, patchPath, rowId, endpoint, lastBalance, lastModelRequest}` |
-| `PUT` | `/cvc/config` | `{config}` | `{ok, config, features, configShape, endpoint, lastBalance, lastModelRequest}` либо `400` с `fields` |
-| `POST` | `/cvc/endpoint` | `{baseURL}` | `{ok, config, features, endpoint, lastBalance, lastModelRequest}`; `400`, если адреса нет в `providers.endpoints`, `409`, если строки или маршрута нет либо они неоднозначны |
+| `GET` | `/cvc/state` | — | `{version, features, config, configShape, status, lastRun, patchPath, rowId, endpoint, lastBalance, lastModelRequest, onboarding}` |
+| `PUT` | `/cvc/config` | `{config}` | `{ok, config, features, configShape, endpoint, lastBalance, lastModelRequest, onboarding}` либо `400` с `fields` |
+| `POST` | `/cvc/endpoint` | `{baseURL}` | `{ok, config, features, endpoint, lastBalance, lastModelRequest, onboarding}`; `400`, если адреса нет в `providers.endpoints`, `409`, если строки или маршрута нет либо они неоднозначны |
+| `POST` | `/cvc/onboard` | `{apiKey?, provider?, baseURL?, defaultModel?, reasoningEffort?, setDefault?}` | `{ok, provider, baseURL, usedBaseURL, created, models, levelsSource, defaultModel, reasoningEffort, keyStored, warnings}` |
 | `POST` | `/cvc/run` | `{action: 'plan' \| 'apply', force?}` | результат прогона |
 | `GET` | `/cvc/coefficients` | — | `{models: [{id, displayName, multiplier, fastMultiplier, contextWindow}], providers, fetchedAt, stale}` |
 | `GET` | `/cvc/balance` | — | `{providers: [{provider, displayName, baseURL, apiKeyEnv, keySet, balanceUnits, spentSinceLast, balanceError, usedBaseURL, usedDomain, fallback, attempts, attemptDomains}], fetchedAt}` |
@@ -865,10 +921,13 @@ domain, ok, code?, status?, error?}] }` и не содержит ни ключа
 (`lib/balance.js#lastBalanceSnapshot`) либо `null`: чтение `/cvc/state` не тратит
 запрос баланса. `lastModelRequest` — отчёт о последнем перехваченном запросе к
 модели из `lib/model-fallback.js` либо `null`.
+`onboarding` — `{routeConfigured, provider, baseURL, apiKeyRef, keyConfigured,
+keySource, keyWritable, candidates, hint}` из `readOnboardingState()`: ссылка на
+ключ описывается через `ctx.credentials.describe()`, самого ключа в блоке нет.
 
 `PUT /cvc/config` пишет строку плагина; `POST /cvc/run` пишет модели и список
 сабагентов только при действии `apply`; `POST /cvc/endpoint` пишет один `baseURL`
-маршрута `catalog.provider`. Все три используют `ctx.configEditor.edit()`.
+разрешённого CVC-маршрута. Все три используют `ctx.configEditor.edit()`.
 Переопределение профиля заменяет конфиг строки целиком, а не сливается с
 конфигом бандла. Сохранение умолчаний убирает переопределение и возвращает
 унаследованный конфиг. Успешный `PUT` сообщает фактически применённый конфиг
@@ -888,6 +947,7 @@ domain, ok, code?, status?, error?}] }` и не содержит ни ключа
 | что говорит бейдж? | `lib/coefficients.js` (хост) и `src/client/coefficients.js` (рисование) | хост решает, что за число, браузер — как это выглядит |
 | расход ли это? | `lib/balance.js` | прошлый замер — состояние процесса, и держит его только хост |
 | как выглядит страница? | `src/client/settings.js` + `css.js` + `i18n.js` | рендеринг и формулировки принадлежат браузерной половине |
+| как подключается чистый профиль? | `lib/onboarding.js` | одно хост-действие проверяет ключ, пишет маршрут, сохраняет ключ в credentials и выбирает модель по умолчанию |
 
 ## Синхронизация каталога
 

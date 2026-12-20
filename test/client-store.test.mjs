@@ -10,7 +10,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-const { createApi, createStore, applyState, applySaved, initialState, readEndpoint, readLastBalance, readRoute } = await import(
+const { createApi, createStore, applyState, applySaved, initialState, readEndpoint, readLastBalance, readOnboarding, readRoute } = await import(
   new URL('../src/client/store.js', import.meta.url).href
 )
 const {
@@ -419,6 +419,83 @@ test('store.setEndpoint пробрасывает ошибку хоста и не
   assert.equal(store.getState().endpoint.currentBaseURL, 'https://ru.cheapvibecode.ru/v1', 'домен не изменился')
 })
 
+test('readOnboarding нормализует блок и не пропускает посторонние поля', () => {
+  const parsed = readOnboarding({
+    routeConfigured: true,
+    provider: 'my-cvc',
+    baseURL: 'https://ru.cheapvibecode.ru/v1',
+    apiKeyRef: 'CVC_DEEPSEEK_API_KEY',
+    keyConfigured: true,
+    keySource: 'file',
+    keyWritable: true,
+    candidates: ['my-cvc', 42],
+    hint: 'cheapvibecode',
+    apiKey: 'sk-secret',
+    key: 'sk-secret',
+  })
+  assert.deepEqual(parsed, {
+    routeConfigured: true,
+    provider: 'my-cvc',
+    baseURL: 'https://ru.cheapvibecode.ru/v1',
+    apiKeyRef: 'CVC_DEEPSEEK_API_KEY',
+    keyConfigured: true,
+    keySource: 'file',
+    keyWritable: true,
+    candidates: ['my-cvc'],
+    hint: 'cheapvibecode',
+  })
+  assert.equal('apiKey' in parsed, false)
+  assert.equal('key' in parsed, false)
+  assert.equal(readOnboarding(null, parsed), parsed, 'пропущенное поле сохраняет прежнее значение')
+  assert.equal(readOnboarding(undefined, null), null)
+})
+
+test('store.onboard шлёт POST /cvc/onboard и перечитывает состояние', async () => {
+  const setup = { routeConfigured: false, provider: '', baseURL: '', apiKeyRef: 'CVC_DEEPSEEK_API_KEY', keyConfigured: false, keySource: '', keyWritable: true, candidates: [], hint: '' }
+  const connected = { ...setup, routeConfigured: true, provider: 'my-cvc', baseURL: 'https://ru.cheapvibecode.ru/v1', keyConfigured: true, keySource: 'file', candidates: ['my-cvc'] }
+  const { fetchImpl, calls } = makeFetch([
+    { json: { version: '2.0.0', config: configFixture(), configShape: 'v2', onboarding: setup } },
+    { json: { ok: true, provider: 'my-cvc', models: 2, warnings: [] } },
+    { json: { version: '2.0.0', config: configFixture(), configShape: 'v2', onboarding: connected } },
+  ])
+  const store = createStore({ fetch: fetchImpl })
+  await store.refresh()
+  assert.equal(store.getState().onboarding.routeConfigured, false)
+
+  const result = await store.onboard({
+    apiKey: 'sk-test',
+    provider: 'my-cvc',
+    baseURL: 'https://ru.cheapvibecode.ru/v1',
+    setDefault: false,
+  })
+  assert.equal(result.ok, true)
+  assert.equal(calls.length, 3)
+  assert.equal(calls[1].url, '/cvc/onboard')
+  assert.equal(calls[1].init.method, 'POST')
+  assert.deepEqual(JSON.parse(calls[1].init.body), {
+    apiKey: 'sk-test',
+    provider: 'my-cvc',
+    baseURL: 'https://ru.cheapvibecode.ru/v1',
+    setDefault: false,
+  })
+  assert.equal(calls[2].url, '/cvc/state')
+  assert.equal(store.getState().onboarding.routeConfigured, true)
+  assert.equal(store.getState().onboarding.provider, 'my-cvc')
+})
+
+test('store.onboard пробрасывает ошибку хоста и не меняет состояние', async () => {
+  const setup = { routeConfigured: false, provider: '', baseURL: '', apiKeyRef: 'CVC_DEEPSEEK_API_KEY', keyConfigured: false, keySource: '', keyWritable: true, candidates: [], hint: '' }
+  const { fetchImpl, calls } = makeFetch([
+    { json: { version: '2.0.0', config: configFixture(), configShape: 'v2', onboarding: setup } },
+    { status: 400, json: { ok: false, error: 'API key is required: paste it' } },
+  ])
+  const store = createStore({ fetch: fetchImpl })
+  await store.refresh()
+  await assert.rejects(store.onboard({ apiKey: '' }), /API key is required/)
+  assert.equal(calls.length, 2, 'после ошибки состояние не перечитывается')
+  assert.equal(store.getState().onboarding.routeConfigured, false)
+})
+
 // --------------------------------------------------------------------- стор
 
 test('стор загружает состояние и оповещает подписчиков', async () => {
@@ -519,7 +596,7 @@ test('умолчания формы совпадают со схемой §2', (
   assert.deepEqual(DEFAULT_CONFIG.features, { catalogSync: true, coefficients: true, balance: true, domainFallback: true })
   const draft = defaultsDraft()
   assert.equal(draft.values.intervalHours, 24)
-  assert.equal(draft.values.provider, 'cheapvibecode')
+  assert.equal(draft.values.provider, '', 'пустое имя — маршрут ищется по baseURL')
   assert.deepEqual(draft.values.installerUrls, ['https://ru.cheapvibecode.ru/idhw', 'https://ru.cheapvibecode.ru/idhl'])
 })
 
@@ -666,7 +743,9 @@ test('валидация ловит долю, адрес, секунды и пу
   const empty = validateDraft(withField(base, 'intervalHours', Number.NaN))
   assert.deepEqual(empty, [{ field: 'intervalHours', code: 'errNumber' }])
   const noProvider = validateDraft(withField(base, 'provider', '  '))
-  assert.deepEqual(noProvider, [{ field: 'provider', code: 'errEmpty' }])
+  assert.deepEqual(noProvider, [], 'пустое имя маршрута — автоопределение по baseURL')
+  const noEntry = validateDraft(withField(base, 'entryId', '  '))
+  assert.deepEqual(noEntry, [{ field: 'entryId', code: 'errEmpty' }])
 })
 
 test('валидация доменов: не-http(s) адрес, пустой список и дробные retries', () => {

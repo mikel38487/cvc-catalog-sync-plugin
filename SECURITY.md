@@ -26,7 +26,7 @@ no telemetry, no analytics, and no other outbound host.
 
 | Request | When | Data sent | Data received |
 | --- | --- | --- | --- |
-| `GET {baseURL}/models` | catalog sync needs a catalog; coefficients refresh their map | `Authorization: Bearer <key>` | model list, multipliers, modalities |
+| `GET {baseURL}/models` | catalog sync needs a catalog; coefficients refresh their map; onboarding checks the key | `Authorization: Bearer <key>` | model list, multipliers, modalities |
 | `GET {apiRoot}/v1/balance` | the balance panel is opened or refreshed, or the interval fires | `Authorization: Bearer <key>` | `token_balance` |
 | `GET <installerUrl>` (`/idhw`, `/idhl`) | a catalog run needs reasoning levels and the cached map expired | nothing, a plain download | the installer text, from which the `reasoningLevels` literal is read |
 
@@ -39,6 +39,10 @@ The browser half sends nothing to the provider. It reads the plugin's own
 routes on the same origin as the DSH web UI:
 
 - `GET /cvc/state`, `PUT /cvc/config`, `POST /cvc/run` — the settings page;
+- `POST /cvc/onboard` — the **Connect CheapVibeCode** block: the API key typed
+  into the password field goes to the host in this request body (same origin,
+  DSH-authorized, `application/json`, 64 KB limit);
+- `POST /cvc/endpoint` — the domain buttons of the settings page;
 - `GET /cvc/coefficients` — the model badges;
 - `GET /cvc/balance` — the balance button and panel;
 - `GET /cvc/health` — a version probe.
@@ -75,6 +79,16 @@ reported in two ways, both without the key:
 
 The key is only ever placed in the `Authorization` header of the requests above.
 
+Onboarding is the only way the key enters the plugin from the browser. The host
+checks that it is printable ASCII without spaces, rejects `NAME=value` lines and
+quoted values, verifies it with `GET {baseURL}/models`, then stores it through
+`ctx.credentials.set(ref, key)` in the DSH credential store. It is never written
+into the profile patch, never returned in an answer (`GET /cvc/state` reports
+only `keyConfigured`, `keySource` and `keyWritable` from
+`ctx.credentials.describe`), and never logged. If the credential store rejects
+the key, the profile is not changed; the key is stored before the route is
+written. The onboarding response contains only `keyStored: true|false`.
+
 A `401` or `403` from the provider is treated as a normal failed request: the
 answer says which provider failed and why, the panel keeps showing the previous
 numbers, and nothing is retried in a loop. A `401` or `403` from `/cvc` access
@@ -86,6 +100,9 @@ CVC request and is reported separately.
 | Target | Written by | Condition |
 | --- | --- | --- |
 | `llm-pi-ai.providers.<provider>.models` in the profile patch | catalog sync | an apply run, only when the built list differs from the current one |
+| the CVC provider profile in `llm-pi-ai.providers` (`displayName`, `apiKeyEnv`, `api`, `baseURL`, `compat`, `models`) | onboarding | a new route when none matches `providers.match`; an existing CVC route only gets its `models` refreshed |
+| `agent-default-model` (`provider`, `model`, optional `reasoningEffort`) | onboarding | `setDefault` is not false (the checkbox is on by default); through `ctx.agentDefaultModel.saveSelection()` or a row edit |
+| the DSH credential store (`ctx.credentials.set(ref, key)`) | onboarding | only when the user typed a key; the value never goes to the patch |
 | `subagent-model-selection-settings.allowedModels` | catalog sync | `syncAllowlist` on, an apply run, only when the list changes |
 | the plugin's own row config | the settings page | the **Save** button |
 | `localStorage` key `cvc:panel-pos` | the balance panel | the user drags the panel |

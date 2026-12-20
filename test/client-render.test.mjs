@@ -519,6 +519,7 @@ function stateResponse(overrides = {}) {
         : overrides.endpoint,
       lastBalance: overrides.lastBalance ?? null,
       lastModelRequest: overrides.lastModelRequest ?? null,
+      onboarding: overrides.onboarding ?? null,
     },
   }
 }
@@ -1428,5 +1429,108 @@ test('остановка плагина снимает регистрации, �
   assert.equal([...env.view.timers.values()].filter((entry) => entry.kind === 'interval').length, 0)
   assert.equal(findRegistration(env.registered, 'sidebar.footer.action', 'cvc-balance'), undefined)
   assert.equal(env.document.head.querySelectorAll('style').length, 0, 'stylesheet is removed')
+  env.restore()
+})
+
+// ------------------------------------------------------------ онбординг CVC
+
+const ONBOARD_SETUP = {
+  routeConfigured: false,
+  provider: '',
+  baseURL: '',
+  apiKeyRef: 'CVC_DEEPSEEK_API_KEY',
+  keyConfigured: false,
+  keySource: '',
+  keyWritable: true,
+  candidates: [],
+  hint: '',
+}
+
+const ONBOARD_CONNECTED = {
+  ...ONBOARD_SETUP,
+  routeConfigured: true,
+  provider: 'my-cvc',
+  baseURL: 'https://ru.cheapvibecode.ru/v1',
+  keyConfigured: true,
+  keySource: 'file',
+  candidates: ['my-cvc'],
+}
+
+test('онбординг: форма подключения шлёт POST /cvc/onboard и сворачивается в статус', async () => {
+  const env = await mountPlugin({
+    responses: [
+      stateResponse({ onboarding: ONBOARD_SETUP }),
+      { path: '/cvc/onboard', json: { ok: true, provider: 'cheapvibecode', models: 2, warnings: [] } },
+      stateResponse({ onboarding: { ...ONBOARD_CONNECTED, provider: 'cheapvibecode' } }),
+    ],
+  })
+  const section = findRegistration(env.registered, 'settings.section')
+  const rendered = renderRegistration(env, section, {})
+  const block = findByProp(rendered.tree, 'data-cvc', 'onboarding')
+  assert.ok(block !== null, 'блок онбординга отрисован')
+  assert.equal(block.props['data-state'], 'setup')
+  const button = findByProp(rendered.tree, 'data-action', 'onboard')
+  assert.equal(button.props.disabled, true, 'без ключа кнопка недоступна')
+
+  findByProp(rendered.tree, 'data-cvc', 'onboarding-key').props.onChange({ target: { value: 'sk-test-123' } })
+  await settle()
+  const ready = findByProp(rendered.tree, 'data-action', 'onboard')
+  assert.equal(ready.props.disabled, false)
+  ready.props.onClick()
+  await settle()
+
+  const post = env.calls.find((call) => call.method === 'POST' && call.url === '/cvc/onboard')
+  assert.ok(post !== undefined, 'POST /cvc/onboard отправлен')
+  assert.deepEqual(JSON.parse(post.body), {
+    apiKey: 'sk-test-123',
+    setDefault: true,
+    provider: 'cheapvibecode',
+    baseURL: 'https://ru.cheapvibecode.ru/v1',
+  })
+  assert.equal(env.store.getState().onboarding.routeConfigured, true)
+  const after = findByProp(rendered.tree, 'data-cvc', 'onboarding')
+  assert.equal(after.props['data-state'], 'connected')
+  assert.equal(findByProp(rendered.tree, 'data-action', 'onboard'), null, 'форма скрыта после подключения')
+  assert.ok(textOf(after).join(' ').includes('cheapvibecode'))
+  rendered.unmount()
+  env.stop()
+  env.restore()
+})
+
+test('онбординг: подключённое состояние показывает статус без формы', async () => {
+  const env = await mountPlugin({ responses: [stateResponse({ onboarding: ONBOARD_CONNECTED })] })
+  const section = findRegistration(env.registered, 'settings.section')
+  const rendered = renderRegistration(env, section, {})
+  const block = findByProp(rendered.tree, 'data-cvc', 'onboarding')
+  assert.equal(block.props['data-state'], 'connected')
+  assert.equal(findByProp(rendered.tree, 'data-cvc', 'onboarding-key'), null)
+  const text = textOf(block).join(' ')
+  assert.ok(text.includes('my-cvc'))
+  assert.ok(text.includes('https://ru.cheapvibecode.ru/v1'))
+  rendered.unmount()
+  env.stop()
+  env.restore()
+})
+
+test('онбординг: ошибка хоста показывается в блоке и не скрывает форму', async () => {
+  const env = await mountPlugin({
+    responses: [
+      stateResponse({ onboarding: ONBOARD_SETUP }),
+      { path: '/cvc/onboard', status: 400, json: { ok: false, error: 'API key is required: paste it' } },
+    ],
+  })
+  const section = findRegistration(env.registered, 'settings.section')
+  const rendered = renderRegistration(env, section, {})
+  findByProp(rendered.tree, 'data-cvc', 'onboarding-key').props.onChange({ target: { value: 'sk-bad' } })
+  await settle()
+  findByProp(rendered.tree, 'data-action', 'onboard').props.onClick()
+  await settle()
+  const note = findByProp(rendered.tree, 'data-cvc', 'onboarding-note')
+  assert.equal(note.props['data-kind'], 'error')
+  assert.ok(textOf(note).join(' ').includes('API key is required'))
+  assert.equal(findByProp(rendered.tree, 'data-action', 'onboard').props.disabled, false, 'после ошибки можно повторить')
+  assert.equal(findByProp(rendered.tree, 'data-cvc', 'onboarding').props['data-state'], 'setup')
+  rendered.unmount()
+  env.stop()
   env.restore()
 })

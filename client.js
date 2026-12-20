@@ -159,6 +159,25 @@ window.__ModuleLoader__.load({
     		title: "CVC catalog, coefficients and balance",
     		summary: "Catalog sync, model coefficients and the CheapVibeCode balance.",
     		desc: "One plugin for the CheapVibeCode route: keeps the model catalog in the profile patch in sync with /v1/models, shows the price multiplier next to each model and puts the remaining balance in the sidebar. Every feature can be turned off here without restarting the harness.",
+    		onboardingTitle: "Connect CheapVibeCode",
+    		onboardingNote: "One click sets up the CheapVibeCode route for this harness: checks the API key, creates a provider in llm-pi-ai (baseURL, api, compat, models) or refreshes models of the existing CVC route, stores the key in the DSH credential store (never in the patch), picks the default model and syncs the subagent allowlist. The key is only sent to the host and is never shown again.",
+    		onboardingHint: "Provider route hint",
+    		onboardingKey: "API key",
+    		onboardingKeyHint: "Key from the CheapVibeCode account. It is stored in the DSH credential store, not in the profile patch.",
+    		onboardingKeyKeep: "A key is already configured; leave the field empty to use it",
+    		onboardingProvider: "Provider route name",
+    		onboardingProviderHint: "New route key in llm-pi-ai.providers: lowercase letters, digits and hyphens, for example cheapvibecode or my-cvc.",
+    		onboardingBaseUrl: "CheapVibeCode domain",
+    		onboardingBaseUrlHint: "Route baseURL to write. It must be an https host from providers.match; other domains are not accepted.",
+    		onboardingDefaultModel: "Default model (optional)",
+    		onboardingDefaultModelHint: "Model id from the catalog. Empty picks gpt-5.6-terra if the catalog has it, otherwise the first model.",
+    		onboardingSetDefault: "Make the CVC model the default",
+    		onboardingSetDefaultHint: "Writes provider, model and reasoning effort into agent-default-model after the route is ready.",
+    		onboardingConnect: "Connect CheapVibeCode",
+    		onboardingConnecting: "Connecting…",
+    		onboardingConnected: "Connected",
+    		onboardingDone: "CheapVibeCode connected",
+    		onboardingError: "Connection failed",
     		groupFeatures: "Features",
     		featuresNote: "A disabled feature does not act: its route answers 404, its timer stops and its interface element disappears; automatic domain fallback stops using other domains. The page itself always stays, because it is the switch.",
     		featureCatalogSync: "Catalog sync",
@@ -174,8 +193,8 @@ window.__ModuleLoader__.load({
     		groupBalance: "Balance",
     		groupDomains: "Domains and fallback",
     		groupAdvanced: "Advanced",
-    		provider: "Provider route",
-    		providerHint: "Route key inside llm-pi-ai.providers whose models are written.",
+    		provider: "Provider route (optional)",
+    		providerHint: "Route key inside llm-pi-ai.providers whose models are written. Leave empty to find the route by baseURL (providers.match); a missing route with this name also falls back to baseURL.",
     		autoSync: "Automatic sync",
     		autoSyncHint: "Fetch the catalog at startup and on the interval; writes only on a real difference.",
     		intervalHours: "Interval, hours",
@@ -302,6 +321,25 @@ window.__ModuleLoader__.load({
     		title: "CVC: каталог, коэффициенты и баланс",
     		summary: "Синхронизация каталога, коэффициенты моделей и баланс CheapVibeCode.",
     		desc: "Один плагин для маршрута CheapVibeCode: держит каталог моделей в профильном патче в соответствии с /v1/models, показывает множитель цены рядом с моделью и выносит остаток баланса в сайдбар. Каждую функцию можно выключить здесь же, без перезапуска харнесса.",
+    		onboardingTitle: "Подключить CheapVibeCode",
+    		onboardingNote: "Одно нажатие настраивает маршрут CheapVibeCode в харнессе: проверяет API-ключ, создаёт провайдера в llm-pi-ai (baseURL, api, compat, models) или обновляет models существующего CVC-маршрута, сохраняет ключ в хранилище credentials DSH (не в патч), выбирает модель по умолчанию и синхронизирует список сабагентов. Ключ уходит только на хост и больше не показывается.",
+    		onboardingHint: "Подсказка маршрута провайдера",
+    		onboardingKey: "API-ключ",
+    		onboardingKeyHint: "Ключ из личного кабинета CheapVibeCode. Хранится в credentials DSH, а не в профильном патче.",
+    		onboardingKeyKeep: "Ключ уже настроен; оставьте поле пустым, чтобы использовать его",
+    		onboardingProvider: "Имя маршрута провайдера",
+    		onboardingProviderHint: "Новый ключ в llm-pi-ai.providers: строчные латинские буквы, цифры и дефис, например cheapvibecode или my-cvc.",
+    		onboardingBaseUrl: "Домен CheapVibeCode",
+    		onboardingBaseUrlHint: "baseURL, который записать в маршрут. Должен быть https-хостом из providers.match; чужие домены не принимаются.",
+    		onboardingDefaultModel: "Модель по умолчанию (необязательно)",
+    		onboardingDefaultModelHint: "id модели из каталога. Пусто — gpt-5.6-terra, если она есть в каталоге, иначе первая модель.",
+    		onboardingSetDefault: "Сделать модель CVC моделью по умолчанию",
+    		onboardingSetDefaultHint: "Записывает provider, model и уровень рассуждений в agent-default-model после готовности маршрута.",
+    		onboardingConnect: "Подключить CheapVibeCode",
+    		onboardingConnecting: "Подключаю…",
+    		onboardingConnected: "Подключено",
+    		onboardingDone: "CheapVibeCode подключён",
+    		onboardingError: "Не удалось подключить",
     		groupFeatures: "Функции",
     		featuresNote: "Выключенная функция не действует: её маршрут отвечает 404, таймер не создаётся, элемент интерфейса исчезает; автоматический фолбэк перестаёт пробовать другие домены. Сама страница остаётся всегда — это и есть переключатель.",
     		featureCatalogSync: "Синхронизация каталога",
@@ -317,8 +355,8 @@ window.__ModuleLoader__.load({
     		groupBalance: "Баланс",
     		groupDomains: "Домены и фолбэк",
     		groupAdvanced: "Дополнительно",
-    		provider: "Маршрут провайдера",
-    		providerHint: "Ключ маршрута в llm-pi-ai.providers, чьи models записываются.",
+    		provider: "Маршрут провайдера (необязательно)",
+    		providerHint: "Ключ маршрута в llm-pi-ai.providers, чьи models записываются. Оставьте пустым, чтобы найти маршрут по baseURL (providers.match); если маршрута с таким именем нет, поиск тоже идёт по baseURL.",
     		autoSync: "Автоматическая синхронизация",
     		autoSyncHint: "Забирать каталог при старте и по интервалу; писать только при реальной разнице.",
     		intervalHours: "Интервал, часов",
@@ -338,7 +376,7 @@ window.__ModuleLoader__.load({
     		entryId: "Строка профиля",
     		entryIdHint: "Строка патча, которой принадлежат маршруты провайдеров.",
     		match: "Хосты провайдера",
-    		matchHint: "По одному хосту на строку; маршрут, в baseURL которого есть хост, считается этим провайдером.",
+    		matchHint: "По одному хосту на строку; маршрут, hostname из baseURL которого совпадает с одним из них, считается этим провайдером.",
     		apiKeyEnv: "Запасное имя ключа",
     		apiKeyEnvHint: "Используется, если у маршрута нет своего ключа; сам ключ на страницу не попадает.",
     		endpoints: "Домены CheapVibeCode",
@@ -758,7 +796,7 @@ window.__ModuleLoader__.load({
     		timeoutMs: 2e4
     	}),
     	catalog: Object.freeze({
-    		provider: "cheapvibecode",
+    		provider: "",
     		autoSync: true,
     		intervalHours: 24,
     		startupDelayMs: 5e3,
@@ -1024,7 +1062,7 @@ window.__ModuleLoader__.load({
     		}
     		if (field.kind === "text") {
     			const text = coerceValue(field, value);
-    			if ((field.id === "provider" || field.id === "entryId") && text.trim() === "") errors.push({
+    			if (field.id === "entryId" && text.trim() === "") errors.push({
     				field: field.id,
     				code: "errEmpty"
     			});
@@ -1045,6 +1083,9 @@ window.__ModuleLoader__.load({
     *   стор без дополнительного запроса;
     * - `POST /cvc/endpoint` — `{baseURL}`; переключает домен маршрута CVC, ответ
     *   той же формы плюс свежий блок `endpoint`.
+    * - `POST /cvc/onboard` — `{apiKey?, provider?, baseURL?, defaultModel?,
+    *   reasoningEffort?, setDefault?}`; подключает CVC к профилю, затем стор
+    *   перечитывает `GET /cvc/state`, чтобы блок онбординга стал «подключено».
     *
     * Подписки синхронные и возвращают отписку: поверхности (бейджи, кнопка
     * баланса) должны снимать свои регистрации из `ctx.effect`.
@@ -1069,7 +1110,8 @@ window.__ModuleLoader__.load({
     		rowId: "",
     		endpoint: null,
     		lastBalance: null,
-    		lastModelRequest: null
+    		lastModelRequest: null,
+    		onboarding: null
     	};
     }
     /**
@@ -1087,6 +1129,28 @@ window.__ModuleLoader__.load({
     		currentBaseURL: typeof source.currentBaseURL === "string" ? source.currentBaseURL : "",
     		endpoints: Array.isArray(source.endpoints) ? source.endpoints.filter((item) => typeof item === "string" && item.trim().length > 0) : [],
     		retries: Number.isFinite(source.retries) ? source.retries : 0
+    	};
+    }
+    /**
+    * Разобрать блок онбординга из ответа хоста.
+    *
+    * @param {unknown} value - поле `onboarding`.
+    * @param {object | null} [previous] - прежнее значение.
+    * @returns {object | null} нормализованный блок или `null`.
+    */
+    function readOnboarding(value, previous = null) {
+    	if (value === null || typeof value !== "object" || Array.isArray(value)) return previous ?? null;
+    	const source = value;
+    	return {
+    		routeConfigured: source.routeConfigured === true,
+    		provider: typeof source.provider === "string" ? source.provider : "",
+    		baseURL: typeof source.baseURL === "string" ? source.baseURL : "",
+    		apiKeyRef: typeof source.apiKeyRef === "string" ? source.apiKeyRef : "",
+    		keyConfigured: source.keyConfigured === true,
+    		keySource: typeof source.keySource === "string" ? source.keySource : "",
+    		keyWritable: source.keyWritable === true,
+    		candidates: Array.isArray(source.candidates) ? source.candidates.filter((item) => typeof item === "string") : [],
+    		hint: typeof source.hint === "string" ? source.hint : ""
     	};
     }
     /** Объект ответа или прежнее значение: диагностика не обязана присутствовать. */
@@ -1155,7 +1219,8 @@ window.__ModuleLoader__.load({
     		rowId: typeof body.rowId === "string" ? body.rowId : "",
     		endpoint: readEndpoint(body.endpoint, previous?.endpoint),
     		lastBalance: readLastBalance(body.lastBalance, previous?.lastBalance),
-    		lastModelRequest: objectOrNull(body.lastModelRequest, previous?.lastModelRequest)
+    		lastModelRequest: objectOrNull(body.lastModelRequest, previous?.lastModelRequest),
+    		onboarding: readOnboarding(body.onboarding, previous?.onboarding)
     	};
     }
     /**
@@ -1186,7 +1251,8 @@ window.__ModuleLoader__.load({
     		configShape: body.configShape === "legacy" || body.configShape === "v2" ? body.configShape : previous.configShape,
     		endpoint: readEndpoint(body.endpoint, previous.endpoint),
     		lastBalance: readLastBalance(body.lastBalance, previous.lastBalance),
-    		lastModelRequest: objectOrNull(body.lastModelRequest, previous.lastModelRequest)
+    		lastModelRequest: objectOrNull(body.lastModelRequest, previous.lastModelRequest),
+    		onboarding: readOnboarding(body.onboarding, previous.onboarding)
     	};
     }
     /**
@@ -1317,7 +1383,7 @@ window.__ModuleLoader__.load({
     			options.onFeatures(state.features, state);
     		} catch {}
     	}
-    	return {
+    	const store = {
     		/** Текущее состояние. */
     		getState() {
     			return state;
@@ -1392,6 +1458,23 @@ window.__ModuleLoader__.load({
     			return state;
     		},
     		/**
+    		* Подключить CheapVibeCode к профилю.
+    		*
+    		* После успеха стор перечитывает `/cvc/state`: в ответе онбординга нет
+    		* всего состояния (только итог), а блок должен сразу показать «подключено».
+    		* Ошибка перечитывания не отменяет уже выполненное подключение.
+    		*
+    		* @param {Record<string, unknown>} input - `apiKey`, `provider`, `baseURL`, `defaultModel`, `setDefault`.
+    		* @returns {Promise<Record<string, unknown>>} итог онбординга.
+    		*/
+    		async onboard(input) {
+    			const result = await call("POST", "/onboard", input);
+    			try {
+    				await store.refresh();
+    			} catch {}
+    			return result;
+    		},
+    		/**
     		* Запустить прогон каталога.
     		*
     		* Ответ прогона сразу становится `lastRun`: страница не должна ждать
@@ -1442,6 +1525,7 @@ window.__ModuleLoader__.load({
     			return result;
     		}
     	};
+    	return store;
     }
     // src/client/settings.js
     /**
@@ -1707,6 +1791,133 @@ window.__ModuleLoader__.load({
     function BundleSummary({ t }) {
     	return h$2("span", { className: "cvc2-muted" }, t("summary"));
     }
+    /**
+    * Блок «Подключить CheapVibeCode».
+    *
+    * Виден, пока CVC-маршрут не найден по baseURL или у его ключа нет значения.
+    * Один вызов `POST /cvc/onboard` проверяет ключ, создаёт или обновляет маршрут,
+    * пишет модели и выбирает модель по умолчанию. После успеха блок сворачивается
+    * в строку «подключено». Ключ остаётся только в поле пароля и уходит на хост;
+    * в разметке ответа и в патче его нет.
+    */
+    function OnboardingBlock({ t, onboarding, config, busy, disabled, onOnboard }) {
+    	const [apiKey, setApiKey] = react.default.useState("");
+    	const [provider, setProvider] = react.default.useState("cheapvibecode");
+    	const [baseURL, setBaseURL] = react.default.useState(() => typeof config?.providers?.baseURL === "string" ? config.providers.baseURL : "");
+    	const [defaultModel, setDefaultModel] = react.default.useState("");
+    	const [setDefault, setSetDefault] = react.default.useState(true);
+    	const [error, setError] = react.default.useState("");
+    	const [done, setDone] = react.default.useState(null);
+    	const submit = react.default.useCallback(async () => {
+    		setError("");
+    		setDone(null);
+    		const input = {
+    			apiKey: apiKey.trim(),
+    			setDefault
+    		};
+    		if (onboarding?.routeConfigured !== true) {
+    			input.provider = provider.trim();
+    			input.baseURL = baseURL;
+    		}
+    		if (defaultModel.trim().length > 0) input.defaultModel = defaultModel.trim();
+    		try {
+    			const result = await onOnboard(input);
+    			setApiKey("");
+    			setDone(result);
+    		} catch (failure) {
+    			setError(messageOf(failure));
+    		}
+    	}, [
+    		apiKey,
+    		provider,
+    		baseURL,
+    		defaultModel,
+    		setDefault,
+    		onboarding,
+    		onOnboard
+    	]);
+    	if (onboarding === null || onboarding === void 0) return null;
+    	if (onboarding.routeConfigured === true && onboarding.keyConfigured === true) return h$2("div", {
+    		className: "cvc2-group",
+    		"data-group": "onboarding",
+    		"data-cvc": "onboarding",
+    		"data-state": "connected",
+    		key: "onboarding"
+    	}, h$2("h3", null, t("onboardingTitle")), h$2("p", {
+    		className: "cvc2-ok",
+    		"data-cvc": "onboarding-status"
+    	}, `${t("onboardingConnected")}: ${onboarding.provider} → ${onboarding.baseURL}`));
+    	const keyReady = onboarding.keyConfigured === true;
+    	const endpoints = Array.isArray(config?.providers?.endpoints) ? config.providers.endpoints : [];
+    	const options = endpoints.length > 0 ? endpoints : [baseURL];
+    	return h$2("div", {
+    		className: "cvc2-group",
+    		"data-group": "onboarding",
+    		"data-cvc": "onboarding",
+    		"data-state": "setup",
+    		key: "onboarding"
+    	}, h$2("h3", null, t("onboardingTitle")), h$2("p", { className: "cvc2-features-note" }, t("onboardingNote")), onboarding.hint && !onboarding.routeConfigured ? h$2("p", {
+    		className: "cvc2-warn",
+    		"data-cvc": "onboarding-hint"
+    	}, `${t("onboardingHint")}: ${onboarding.hint}`) : null, h$2(Field, {
+    		label: t("onboardingKey"),
+    		hint: keyReady ? `${t("onboardingKeyKeep")} (${onboarding.apiKeyRef}${onboarding.keySource ? `, ${onboarding.keySource}` : ""})` : `${t("onboardingKeyHint")} (${onboarding.apiKeyRef})`
+    	}, h$2("input", {
+    		type: "password",
+    		value: apiKey,
+    		placeholder: "sk-…",
+    		spellCheck: false,
+    		autoComplete: "off",
+    		"data-cvc": "onboarding-key",
+    		onChange: (event) => setApiKey(event.target.value)
+    	})), onboarding.routeConfigured !== true ? [h$2(Field, {
+    		label: t("onboardingProvider"),
+    		hint: t("onboardingProviderHint"),
+    		key: "provider"
+    	}, h$2(TextInput, {
+    		value: provider,
+    		onChange: setProvider
+    	})), h$2(Field, {
+    		label: t("onboardingBaseUrl"),
+    		hint: t("onboardingBaseUrlHint"),
+    		key: "baseurl"
+    	}, h$2("select", {
+    		value: baseURL,
+    		"data-cvc": "onboarding-baseurl",
+    		onChange: (event) => setBaseURL(event.target.value)
+    	}, options.map((url) => h$2("option", {
+    		value: url,
+    		key: url
+    	}, url))))] : null, h$2(Field, {
+    		label: t("onboardingDefaultModel"),
+    		hint: t("onboardingDefaultModelHint")
+    	}, h$2(TextInput, {
+    		value: defaultModel,
+    		onChange: setDefaultModel,
+    		placeholder: "gpt-5.6-terra"
+    	})), h$2(Field, {
+    		label: t("onboardingSetDefault"),
+    		hint: t("onboardingSetDefaultHint")
+    	}, h$2(Switch, {
+    		checked: setDefault,
+    		label: t("onboardingSetDefault"),
+    		onChange: setSetDefault
+    	})), h$2("div", { className: "cvc2-actions" }, h$2("button", {
+    		type: "button",
+    		className: "cvc2-btn",
+    		"data-primary": true,
+    		"data-action": "onboard",
+    		disabled: disabled || apiKey.trim().length === 0 && !keyReady,
+    		onClick: submit
+    	}, busy ? t("onboardingConnecting") : t("onboardingConnect")), h$2("span", {
+    		className: "cvc2-note",
+    		"data-kind": error.length > 0 ? "error" : "",
+    		"data-cvc": "onboarding-note"
+    	}, error.length > 0 ? `${t("onboardingError")}: ${error}` : "")), done !== null ? h$2("p", {
+    		className: "cvc2-ok",
+    		"data-cvc": "onboarding-result"
+    	}, `${t("onboardingDone")}: ${done.provider} · ${done.models}`) : null);
+    }
     /** Значок секции в навигации настроек: каталог, коэффициент и баланс вместе. */
     function NavIcon({ size = 16 }) {
     	return h$2("svg", {
@@ -1894,6 +2105,27 @@ window.__ModuleLoader__.load({
     			setBusy("");
     		}
     	}, [store, t]);
+    	const onOnboard = react.default.useCallback(async (input) => {
+    		setBusy("onboard");
+    		setNote(null);
+    		try {
+    			const result = await store.onboard(input);
+    			setSnapshot(store.getState());
+    			setNote({
+    				kind: "ok",
+    				text: t("onboardingDone")
+    			});
+    			return result;
+    		} catch (error) {
+    			setNote({
+    				kind: "error",
+    				text: `${t("onboardingError")}: ${messageOf(error)}`
+    			});
+    			throw error;
+    		} finally {
+    			setBusy("");
+    		}
+    	}, [store, t]);
     	if (snapshot.config === null) return h$2("div", {
     		className: "cvc2-page",
     		"data-cvc": "page"
@@ -1920,7 +2152,15 @@ window.__ModuleLoader__.load({
     	return h$2("div", {
     		className: "cvc2-page",
     		"data-cvc": "page"
-    	}, h$2(embedded ? "h3" : "h2", { className: embedded ? "cvc2-embedded-title" : void 0 }, t("title")), embedded ? null : h$2("p", { className: "cvc2-desc" }, t("desc")), h$2("div", {
+    	}, h$2(embedded ? "h3" : "h2", { className: embedded ? "cvc2-embedded-title" : void 0 }, t("title")), embedded ? null : h$2("p", { className: "cvc2-desc" }, t("desc")), h$2(OnboardingBlock, {
+    		t,
+    		onboarding: snapshot.onboarding,
+    		config: snapshot.config,
+    		busy: busy === "onboard",
+    		disabled,
+    		onOnboard,
+    		key: "onboarding"
+    	}), h$2("div", {
     		className: "cvc2-group",
     		"data-group": "features",
     		key: "features"

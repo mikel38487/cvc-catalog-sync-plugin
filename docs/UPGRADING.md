@@ -117,7 +117,7 @@ package now.
 | 1.x key | 2.0.0 location | Note |
 | --- | --- | --- |
 | `entryId` | `providers.entryId` | patch row that owns the provider routes |
-| `provider` | `catalog.provider` | route key whose `models` are written |
+| `provider` | `catalog.provider` | optional route-name hint; empty (the default since 2.2.0) finds the route by `baseURL` |
 | `baseURL` | `providers.baseURL` | also the base of the balance request |
 | `apiKeyEnv` | `providers.apiKeyEnv` | fallback name when the route has none of its own |
 | `timeoutMs` | `providers.timeoutMs` | default changed from 30000 to 20000 |
@@ -142,6 +142,17 @@ package now.
 The defaults are listed in [ARCHITECTURE.md](ARCHITECTURE.md) under
 "Configuration" and in the README. A value equal to the default is not written
 into the patch by the settings page, so the patch stays short.
+
+### Provider name is only a hint (2.2.0)
+
+Since 2.2.0 `catalog.provider` is a name hint, not the primary key. The CVC
+route is found by the host of its `baseURL` (`providers.match`): a renamed
+provider keeps working and the default value is now empty. An explicit old
+`cheapvibecode` value still works as a hint when such a route exists; if the
+hint names a route that exists but is not CVC, the run answers `409` instead of
+writing into another route. Several CVC routes without a hint are also a `409`
+with the list of candidates. 2.2.0 also adds the **Connect CheapVibeCode**
+onboarding block and `POST /cvc/onboard`; it is described in the README.
 
 ## Check list
 
@@ -297,7 +308,7 @@ them either way.
 | Ключ 1.x | Место в 2.0.0 | Примечание |
 | --- | --- | --- |
 | `entryId` | `providers.entryId` | строка патча, которой принадлежат маршруты провайдеров |
-| `provider` | `catalog.provider` | ключ маршрута, чьи `models` записываются |
+| `provider` | `catalog.provider` | необязательная подсказка по имени; пусто (умолчание с 2.2.0) — поиск маршрута по `baseURL` |
 | `baseURL` | `providers.baseURL` | он же база запроса баланса |
 | `apiKeyEnv` | `providers.apiKeyEnv` | запасное имя, если у маршрута нет своего ключа |
 | `timeoutMs` | `providers.timeoutMs` | умолчание изменилось с 30000 на 20000 |
@@ -322,6 +333,17 @@ them either way.
 Умолчания перечислены в [ARCHITECTURE.md](ARCHITECTURE.md), раздел
 «Конфигурация», и в README. Значение, равное умолчанию, страница настроек в патч
 не пишет, поэтому патч остаётся коротким.
+
+### Имя провайдера — только подсказка (2.2.0)
+
+С 2.2.0 `catalog.provider` — подсказка по имени, а не основной ключ. CVC-маршрут
+ищется по хосту `baseURL` (`providers.match`): переименованный провайдер
+продолжает работать, а умолчание теперь пустое. Старое явное значение
+`cheapvibecode` по-прежнему работает как подсказка, если такой маршрут есть;
+если подсказка указывает на существующий не-CVC маршрут, прогон отвечает `409`
+вместо записи в другой маршрут. Несколько CVC-маршрутов без подсказки — тоже
+`409` со списком кандидатов. В 2.2.0 также появились блок онбординга
+**Подключить CheapVibeCode** и `POST /cvc/onboard`; они описаны в README.
 
 ## Список проверки
 

@@ -87,8 +87,11 @@ names the surface, what the plugin does with it, and the symptom when it changes
 | --- | --- | --- | --- |
 | `ctx.webServer.register` | `lib/http.js` | route registration under `/cvc` | no HTTP routes: the settings page cannot load or save, badges and balance stay empty |
 | `ctx.webServer.register` with `auth: 'required'` and its `PeerScope` (DSH 0.3) / `ctx.connection.requestRejection` (DSH 0.2.2) | `lib/http.js` | DSH authorization before dispatching any `/cvc` route | the prefix is not registered without a compatible service; enabled tools remain available |
-| `ctx.configEditor` (`entries`, `configuration`, `edit`, `documentPath`) | `lib/state.js`, `lib/catalog-sync.js` | reading the patch layers and writing the plugin row, `llm-pi-ai.models`, `allowedModels` | saves and catalog applies fail; nothing is written |
-| `ctx.credentials.resolve` | `lib/providers.js` | resolving a key by name | catalog, balance and installer runs fail with a "credential is not configured" error; no key is ever read another way |
+| `ctx.configEditor` (`entries`, `configuration`, `edit`, `insert`, `documentPath`) | `lib/state.js`, `lib/catalog-sync.js`, `lib/onboarding.js` | reading the patch layers and writing the plugin row, `llm-pi-ai.models`, `allowedModels`, the whole provider profile, and inserting a missing `llm-pi-ai` row | saves, catalog applies and onboarding fail; nothing is written. Without `insert`, onboarding still edits an existing row but cannot create a missing one |
+| `ctx.credentials.resolve` | `lib/providers.js`, `lib/onboarding.js` | resolving a key by name | catalog, balance and installer runs fail with a "credential is not configured" error; no key is ever read another way |
+| `ctx.credentials.describe` | `lib/onboarding.js` | the onboarding block state: `configured`, `source`, `writable`, no value | the block shows "key not configured"; the key stays usable |
+| `ctx.credentials.set` | `lib/onboarding.js` | storing the key typed into the onboarding form | onboarding cannot store a new key; it reports that the profile was not changed |
+| `ctx.agentDefaultModel.saveSelection` | `lib/onboarding.js` | choosing the CVC model as the default | onboarding edits the `agent-default-model` row itself; if that row is missing too, it reports a warning |
 | `ctx.settings.configure({ auto: false })` | `index.js` | keeping the plugin row out of the automatic settings form | the row may be rendered twice |
 | `loader/volatile-update` | `index.js` | applying a changed row without a restart | switches stop taking effect live; the plugin would need a restart after each change |
 | `ctx.slots.inject` / `ctx.slots.register` | `src/client/index.js` | registering the page, the bundle block and the balance button | the affected surface is not registered; the rest keeps working |
@@ -172,6 +175,7 @@ wrapper as well. Nothing else in the plugin depends on the model flag.
 
 | Plugin version | DSH range | Notes |
 | --- | --- | --- |
+| 2.2.0 | `>=0.2.2-rc.3 <0.4.0` | CVC route resolved by `baseURL` (`catalog.provider` is an optional hint), **Connect CheapVibeCode** onboarding block and `POST /cvc/onboard` |
 | 2.1.0 | `>=0.2.2-rc.3 <0.4.0` | domain failover with the `features.domainFallback` switch, `POST /cvc/endpoint`, and the experimental `globalThis.fetch` wrapper for model requests (`providers.modelFallback`) |
 | 2.0.7 | `>=0.2.2-rc.3 <0.4.0` | uses WebServer `auth: 'required'` and its `PeerScope`; retains `requestRejection`; checked on DSH 0.3.0-rc.1 |
 | 2.0.6 | `>=0.2.2-rc.3 <0.4.0` | direct `connection.admit` experiment; superseded by 2.0.7 after the Desktop live check returned 503 |
@@ -274,8 +278,11 @@ DSH, и поэтому экспорт `inject` нельзя убирать.
 | --- | --- | --- | --- |
 | `ctx.webServer.register` | `lib/http.js` | регистрацию маршрутов под `/cvc` | нет HTTP-маршрутов: страница настроек не загрузится и не сохранит, бейджи и баланс останутся пустыми |
 | `ctx.webServer.register` с `auth: 'required'` и его `PeerScope` (DSH 0.3) / `ctx.connection.requestRejection` (DSH 0.2.2) | `lib/http.js` | штатную проверку доступа DSH до вызова любого обработчика `/cvc` | без совместимого сервиса префикс не регистрируется; включённые инструменты остаются доступны |
-| `ctx.configEditor` (`entries`, `configuration`, `edit`, `documentPath`) | `lib/state.js`, `lib/catalog-sync.js` | чтение слоёв патча и запись строки плагина, `llm-pi-ai.models`, `allowedModels` | сохранение и применение каталога падают; ничего не записывается |
-| `ctx.credentials.resolve` | `lib/providers.js` | разрешение ключа по имени | прогоны каталога, баланса и установщика падают с ошибкой «credential is not configured»; другим способом ключ не читается никогда |
+| `ctx.configEditor` (`entries`, `configuration`, `edit`, `insert`, `documentPath`) | `lib/state.js`, `lib/catalog-sync.js`, `lib/onboarding.js` | чтение слоёв патча и запись строки плагина, `llm-pi-ai.models`, `allowedModels`, профиля провайдера целиком и вставка отсутствующей строки `llm-pi-ai` | сохранение, применение каталога и онбординг падают; ничего не записывается. Без `insert` онбординг всё ещё правит существующую строку, но не может создать отсутствующую |
+| `ctx.credentials.resolve` | `lib/providers.js`, `lib/onboarding.js` | разрешение ключа по имени | прогоны каталога, баланса и установщика падают с ошибкой «credential is not configured»; другим способом ключ не читается никогда |
+| `ctx.credentials.describe` | `lib/onboarding.js` | состояние блока онбординга: `configured`, `source`, `writable`, без значения | блок показывает «ключ не настроен»; сам ключ остаётся рабочим |
+| `ctx.credentials.set` | `lib/onboarding.js` | сохранение ключа, введённого в форме онбординга | онбординг не может сохранить новый ключ; сообщает, что профиль не изменён |
+| `ctx.agentDefaultModel.saveSelection` | `lib/onboarding.js` | выбор модели CVC по умолчанию | онбординг сам правит строку `agent-default-model`; если нет и её, сообщает предупреждение |
 | `ctx.settings.configure({ auto: false })` | `index.js` | не показывать строку плагина в автоматической форме настроек | строка может отрисоваться дважды |
 | `loader/volatile-update` | `index.js` | применение изменённой строки без перезапуска | переключатели перестают действовать на лету; после каждого изменения нужен перезапуск |
 | `ctx.slots.inject` / `ctx.slots.register` | `src/client/index.js` | регистрацию страницы, блока бандла и кнопки баланса | соответствующая поверхность не регистрируется; остальное работает |
@@ -362,6 +369,7 @@ DSH 0.3 и pi-ai:
 
 | Версия плагина | Диапазон DSH | Примечания |
 | --- | --- | --- |
+| 2.2.0 | `>=0.2.2-rc.3 <0.4.0` | маршрут CVC разрешается по `baseURL` (`catalog.provider` — необязательная подсказка), блок онбординга **Подключить CheapVibeCode** и `POST /cvc/onboard` |
 | 2.1.0 | `>=0.2.2-rc.3 <0.4.0` | обход доменов с переключателем `features.domainFallback`, `POST /cvc/endpoint` и экспериментальная обёртка `globalThis.fetch` для запросов к модели (`providers.modelFallback`) |
 | 2.0.7 | `>=0.2.2-rc.3 <0.4.0` | использует `auth: 'required'` и `PeerScope` от WebServer, сохраняет `requestRejection`; проверен на DSH 0.3.0-rc.1 |
 | 2.0.6 | `>=0.2.2-rc.3 <0.4.0` | эксперимент с прямым `connection.admit`; заменён на 2.0.7 после живого ответа Desktop 503 |

@@ -13,6 +13,80 @@ under one prefix.
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-20
+
+### English
+
+- **A renamed CVC provider keeps syncing.** `catalog.provider` is no longer the
+  primary key: the route is found by the host of its `baseURL` against
+  `providers.match`. If the provider was renamed, the hint is stale or the field
+  is empty and exactly one CVC route exists, that route is used. An explicit hint
+  that names an existing CVC route still wins; a hint that names an existing
+  non-CVC route, no CVC route at all, or several CVC routes without a hint answer
+  `409` (the ambiguous message lists the candidates). The same resolution is
+  used by catalog sync, the endpoint switch, coefficients and the model-request
+  wrapper. `catalog.provider` now defaults to `''`; old explicit values keep
+  working as hints. A provider row with a custom id is also found by the
+  `@deepseek-ai/dsh-llm-pi-ai` package name.
+- **Onboarding: Connect CheapVibeCode.** A new block at the top of
+  **Settings → CVC** asks for the API key (a password field) and, in one click,
+  checks it with `GET {baseURL}/models`, builds the model list with the catalog
+  sync rules and the installer's reasoning levels, writes the provider profile
+  into `llm-pi-ai` (`displayName`, `apiKeyEnv`, `api: openai-completions`,
+  `baseURL`, `compat`, `models`), stores the key through
+  `ctx.credentials.set()` — never in the patch — selects the default model
+  (`agent-default-model` via `ctx.agentDefaultModel.saveSelection()`) and syncs
+  the subagent `allowedModels`. An existing CVC route is reused with its custom
+  fields intact (only `models` are refreshed); a profile without an `llm-pi-ai`
+  row gets the row inserted. The key is never returned or logged.
+- **`POST /cvc/onboard`** with `{apiKey?, provider?, baseURL?, defaultModel?,
+  reasoningEffort?, setDefault?}` does the same over HTTP; `GET /cvc/state`,
+  `PUT /cvc/config` and `POST /cvc/endpoint` add an `onboarding` block
+  (`routeConfigured`, `provider`, `baseURL`, `apiKeyRef`, `keyConfigured`,
+  `keySource`, `keyWritable`, `candidates`, `hint`) that the page uses to show
+  the form or the connected status. The block never contains the key value.
+- **Model wrapper no longer guesses a domain.** When the CVC route is ambiguous
+  or the hint names a non-CVC route, the experimental model-request wrapper gets
+  no candidates and passes requests through untouched instead of picking the
+  first CVC route. The coefficients read may still use another CVC route: it is
+  a read-only `GET /models` and never a catalog write target.
+
+### Русский
+
+- **Переименованный провайдер CVC продолжает синхронизироваться.**
+  `catalog.provider` больше не основной ключ: маршрут ищется по хосту `baseURL`
+  среди `providers.match`. Если провайдер переименовали, подсказка устарела или
+  поле пустое, а CVC-маршрут ровно один — используется он. Явная подсказка на
+  существующий CVC-маршрут по-прежнему главнее; подсказка на существующий
+  не-CVC маршрут, отсутствие CVC-маршрутов или несколько маршрутов без
+  подсказки дают `409` (в неоднозначности перечислены кандидаты). Это же
+  разрешение используют синхронизация каталога, переключатель домена,
+  коэффициенты и обёртка запросов к модели. Умолчание `catalog.provider` теперь
+  `''`; старые явные значения работают как подсказки. Строка провайдеров с
+  другим id тоже находится по имени пакета `@deepseek-ai/dsh-llm-pi-ai`.
+- **Онбординг: «Подключить CheapVibeCode».** Новый блок вверху
+  **Настройки → CVC** просит API-ключ (поле `password`) и одним нажатием
+  проверяет его через `GET {baseURL}/models`, собирает модели по правилам
+  синхронизации каталога и уровням установщика, пишет профиль провайдера в
+  `llm-pi-ai` (`displayName`, `apiKeyEnv`, `api: openai-completions`, `baseURL`,
+  `compat`, `models`), сохраняет ключ через `ctx.credentials.set()` — не в патч —
+  выбирает модель по умолчанию (`agent-default-model` через
+  `ctx.agentDefaultModel.saveSelection()`) и синхронизирует `allowedModels`
+  сабагентов. Существующий CVC-маршрут переиспользуется с сохранением его полей
+  (обновляются только `models`); профиль без строки `llm-pi-ai` получает её
+  вставкой. Ключ не возвращается и не логируется.
+- **`POST /cvc/onboard`** с `{apiKey?, provider?, baseURL?, defaultModel?,
+  reasoningEffort?, setDefault?}` делает то же по HTTP; `GET /cvc/state`,
+  `PUT /cvc/config` и `POST /cvc/endpoint` добавляют блок `onboarding`
+  (`routeConfigured`, `provider`, `baseURL`, `apiKeyRef`, `keyConfigured`,
+  `keySource`, `keyWritable`, `candidates`, `hint`), по которому страница
+  показывает форму или статус подключения. Значения ключа в блоке нет.
+- **Обёртка модели больше не угадывает домен.** Если CVC-маршрут неоднозначен
+  или подсказка указывает на не-CVC маршрут, экспериментальная обёртка запросов
+  к модели не получает кандидатов и пропускает запросы как есть, а не выбирает
+  первый CVC-маршрут. Чтение коэффициентов может взять другой CVC-маршрут: это
+  только `GET /models` ради цен, не цель записи каталога.
+
 ## [2.1.0] - 2026-12-16
 
 ### English
@@ -552,7 +626,8 @@ First public release.
   linearly, slash trimming no longer uses a regular expression, and the settings
   routes were narrowed to the ones the page needs.
 
-[Unreleased]: https://github.com/mikel38487/cvc-catalog-sync-plugin/compare/v2.1.0...HEAD
+[Unreleased]: https://github.com/mikel38487/cvc-catalog-sync-plugin/compare/v2.2.0...HEAD
+[2.2.0]: https://github.com/mikel38487/cvc-catalog-sync-plugin/compare/v2.1.0...v2.2.0
 [2.1.0]: https://github.com/mikel38487/cvc-catalog-sync-plugin/compare/v2.0.7...v2.1.0
 [2.0.7]: https://github.com/mikel38487/cvc-catalog-sync-plugin/compare/v2.0.6...v2.0.7
 [2.0.6]: https://github.com/mikel38487/cvc-catalog-sync-plugin/compare/v2.0.5...v2.0.6

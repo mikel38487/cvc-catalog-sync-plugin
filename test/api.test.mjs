@@ -654,7 +654,7 @@ function routeConfig(provider, syncAllowlist = false) {
   return { features: { coefficients: true, balance: false }, catalog: { provider, autoSync: false, syncAllowlist } }
 }
 
-test('каталог требует точный CVC-маршрут даже при прогретом кэше коэффициентов и force', async () => {
+test('каталог не пишет в не-CVC маршрут даже при прогретом кэше коэффициентов и force', async () => {
   const net = installFetch()
   const bundle = makeEditor({ models: [model('cvc-kept')] })
   const profiles = bundle.llm.options.config.providers
@@ -667,7 +667,7 @@ test('каталог требует точный CVC-маршрут даже п�
     for (const action of ['plan', 'apply']) {
       const result = await runCatalog(webServer, action, true)
       assert.equal(result.status, 409)
-      assert.match(result.json.error, /not configured as a CVC route/)
+      assert.match(result.json.error, /not a CVC route/)
     }
     assert.equal(readingUrls(net).length, 1)
     assert.deepEqual(writes, [])
@@ -1176,5 +1176,40 @@ test('GET /cvc/state отдаёт lastBalance и lastModelRequest после р�
     harness.dispose()
     globalThis.fetch = original
     net.restore()
+  }
+})
+
+test('обёртка модели не выбирает первый CVC-маршрут при неоднозначности', async () => {
+  const original = globalThis.fetch
+  const modelCalls = []
+  globalThis.fetch = async (url) => {
+    const href = String(url)
+    if (href.endsWith('/chat/completions')) {
+      modelCalls.push(href)
+      throw connectTimeout()
+    }
+    return { ok: true, status: 200, json: async () => ({}), text: async () => '' }
+  }
+  const bundle = makeEditor({ models: [model('m-a')] })
+  bundle.llm.options.config.providers.second = {
+    ...bundle.llm.options.config.providers.cheapvibecode,
+    baseURL: 'https://cheapvibecode.ru/v1',
+    models: [],
+  }
+  const { harness, webServer } = boot({
+    editor: bundle,
+    raw: { ...routeConfig(''), providers: { modelFallback: true } },
+  })
+  try {
+    await assert.rejects(
+      globalThis.fetch('https://ru.cheapvibecode.ru/v1/chat/completions', { method: 'POST', body: '{}' }),
+      (error) => error?.cause?.code === 'UND_ERR_CONNECT_TIMEOUT',
+    )
+    assert.deepEqual(modelCalls, ['https://ru.cheapvibecode.ru/v1/chat/completions'], 'запасной домен не выбран наугад')
+    const state = await webServer.call({ path: '/state' })
+    assert.equal(state.json.lastModelRequest, null)
+  } finally {
+    harness.dispose()
+    globalThis.fetch = original
   }
 })

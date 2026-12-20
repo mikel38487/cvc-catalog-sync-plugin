@@ -408,6 +408,21 @@ test('readEndpointState без строки провайдеров не брос
   assert.equal(readEndpointState({}, normalizeConfig({})).currentBaseURL, '')
 })
 
+test('readEndpointState находит переименованный CVC-маршрут по baseURL', () => {
+  const harness = endpointHarness({ profiles: { mycvc: cvcProfile(), other: { baseURL: 'https://other.example/v1', models: [] } } })
+  const state = readEndpointState(makeCtx({ configEditor: harness.editor }), normalizeConfig({}))
+  assert.equal(state.provider, 'mycvc')
+  assert.equal(state.currentBaseURL, RU)
+  // Устаревшая подсказка не мешает: маршрут всё равно найден по baseURL.
+  const stale = readEndpointState(
+    makeCtx({ configEditor: harness.editor }),
+    normalizeConfig({ catalog: { provider: 'cheapvibecode' } }),
+  )
+  assert.equal(stale.provider, 'mycvc')
+  assert.equal(stale.currentBaseURL, RU)
+  harness.dispose()
+})
+
 test('GET /state отдаёт блок endpoint', async () => {
   const harness = endpointHarness()
   const answer = await callRoute(harness.router, { path: '/state' })
@@ -435,6 +450,23 @@ test('POST /endpoint пишет только baseURL маршрута катал
   assert.deepEqual(profile.models, [{ id: 'm-a', name: 'Model A' }])
   assert.deepEqual(harness.llm.options.config.providers.other, { baseURL: 'https://other.example/v1', models: [] }, 'чужой маршрут не тронут')
   assert.equal(harness.editor.edits.length, 1, 'ровно одна запись')
+  harness.dispose()
+})
+
+test('POST /endpoint переключает домен переименованного маршрута по baseURL', async () => {
+  const harness = endpointHarness({
+    profiles: { mycvc: cvcProfile(), other: { baseURL: 'https://other.example/v1', models: [] } },
+    config: { catalog: { provider: 'cheapvibecode' } },
+  })
+  const answer = await harness.post({ baseURL: PLAIN })
+  assert.equal(answer.status, 200, JSON.stringify(answer.json))
+  assert.equal(answer.json.endpoint.provider, 'mycvc')
+  assert.equal(answer.json.endpoint.currentBaseURL, PLAIN)
+  const profiles = harness.llm.options.config.providers
+  assert.equal(profiles.mycvc.baseURL, PLAIN)
+  assert.equal(profiles.mycvc.displayName, 'CheapVibeCode')
+  assert.equal(profiles.cheapvibecode, undefined, 'устаревшее имя не создаётся заново')
+  assert.equal(profiles.other.baseURL, 'https://other.example/v1')
   harness.dispose()
 })
 

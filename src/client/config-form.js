@@ -108,7 +108,8 @@ export const DEFAULT_CONFIG = Object.freeze({
     timeoutMs: 20000,
   }),
   catalog: Object.freeze({
-    provider: 'cheapvibecode',
+    // Пусто — маршрут каталога ищется по baseURL (providers.match).
+    provider: '',
     autoSync: true,
     intervalHours: 24,
     startupDelayMs: 5000,
@@ -360,7 +361,7 @@ export function validateDraft(draft) {
     }
     if (field.kind === 'text') {
       const text = coerceValue(field, value)
-      if ((field.id === 'provider' || field.id === 'entryId') && text.trim() === '') {
+      if (field.id === 'entryId' && text.trim() === '') {
         errors.push({ field: field.id, code: 'errEmpty' })
       }
     }

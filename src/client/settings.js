@@ -331,6 +331,124 @@ export function BundleSummary({ t }) {
   return h('span', { className: 'cvc2-muted' }, t('summary'))
 }
 
+/**
+ * Блок «Подключить CheapVibeCode».
+ *
+ * Виден, пока CVC-маршрут не найден по baseURL или у его ключа нет значения.
+ * Один вызов `POST /cvc/onboard` проверяет ключ, создаёт или обновляет маршрут,
+ * пишет модели и выбирает модель по умолчанию. После успеха блок сворачивается
+ * в строку «подключено». Ключ остаётся только в поле пароля и уходит на хост;
+ * в разметке ответа и в патче его нет.
+ */
+export function OnboardingBlock({ t, onboarding, config, busy, disabled, onOnboard }) {
+  const [apiKey, setApiKey] = React.useState('')
+  const [provider, setProvider] = React.useState('cheapvibecode')
+  const [baseURL, setBaseURL] = React.useState(() => (typeof config?.providers?.baseURL === 'string' ? config.providers.baseURL : ''))
+  const [defaultModel, setDefaultModel] = React.useState('')
+  const [setDefault, setSetDefault] = React.useState(true)
+  const [error, setError] = React.useState('')
+  const [done, setDone] = React.useState(null)
+
+  const submit = React.useCallback(async () => {
+    setError('')
+    setDone(null)
+    const input = { apiKey: apiKey.trim(), setDefault }
+    if (onboarding?.routeConfigured !== true) {
+      input.provider = provider.trim()
+      input.baseURL = baseURL
+    }
+    if (defaultModel.trim().length > 0) input.defaultModel = defaultModel.trim()
+    try {
+      const result = await onOnboard(input)
+      setApiKey('')
+      setDone(result)
+    } catch (failure) {
+      setError(messageOf(failure))
+    }
+  }, [apiKey, provider, baseURL, defaultModel, setDefault, onboarding, onOnboard])
+
+  if (onboarding === null || onboarding === undefined) return null
+  const connected = onboarding.routeConfigured === true && onboarding.keyConfigured === true
+  if (connected) {
+    return h('div', {
+      className: 'cvc2-group',
+      'data-group': 'onboarding',
+      'data-cvc': 'onboarding',
+      'data-state': 'connected',
+      key: 'onboarding',
+    },
+    h('h3', null, t('onboardingTitle')),
+    h('p', { className: 'cvc2-ok', 'data-cvc': 'onboarding-status' },
+      `${t('onboardingConnected')}: ${onboarding.provider} → ${onboarding.baseURL}`),
+    )
+  }
+
+  const keyReady = onboarding.keyConfigured === true
+  const endpoints = Array.isArray(config?.providers?.endpoints) ? config.providers.endpoints : []
+  const options = endpoints.length > 0 ? endpoints : [baseURL]
+  return h('div', {
+    className: 'cvc2-group',
+    'data-group': 'onboarding',
+    'data-cvc': 'onboarding',
+    'data-state': 'setup',
+    key: 'onboarding',
+  },
+  h('h3', null, t('onboardingTitle')),
+  h('p', { className: 'cvc2-features-note' }, t('onboardingNote')),
+  onboarding.hint && !onboarding.routeConfigured
+    ? h('p', { className: 'cvc2-warn', 'data-cvc': 'onboarding-hint' }, `${t('onboardingHint')}: ${onboarding.hint}`)
+    : null,
+  h(Field, {
+    label: t('onboardingKey'),
+    hint: keyReady
+      ? `${t('onboardingKeyKeep')} (${onboarding.apiKeyRef}${onboarding.keySource ? `, ${onboarding.keySource}` : ''})`
+      : `${t('onboardingKeyHint')} (${onboarding.apiKeyRef})`,
+  }, h('input', {
+    type: 'password',
+    value: apiKey,
+    placeholder: 'sk-…',
+    spellCheck: false,
+    autoComplete: 'off',
+    'data-cvc': 'onboarding-key',
+    onChange: (event) => setApiKey(event.target.value),
+  })),
+  onboarding.routeConfigured !== true
+    ? [
+      h(Field, { label: t('onboardingProvider'), hint: t('onboardingProviderHint'), key: 'provider' },
+        h(TextInput, { value: provider, onChange: setProvider })),
+      h(Field, { label: t('onboardingBaseUrl'), hint: t('onboardingBaseUrlHint'), key: 'baseurl' },
+        h('select', {
+          value: baseURL,
+          'data-cvc': 'onboarding-baseurl',
+          onChange: (event) => setBaseURL(event.target.value),
+        }, options.map((url) => h('option', { value: url, key: url }, url)))),
+    ]
+    : null,
+  h(Field, { label: t('onboardingDefaultModel'), hint: t('onboardingDefaultModelHint') },
+    h(TextInput, { value: defaultModel, onChange: setDefaultModel, placeholder: 'gpt-5.6-terra' })),
+  h(Field, { label: t('onboardingSetDefault'), hint: t('onboardingSetDefaultHint') },
+    h(Switch, { checked: setDefault, label: t('onboardingSetDefault'), onChange: setSetDefault })),
+  h('div', { className: 'cvc2-actions' },
+    h('button', {
+      type: 'button',
+      className: 'cvc2-btn',
+      'data-primary': true,
+      'data-action': 'onboard',
+      disabled: disabled || (apiKey.trim().length === 0 && !keyReady),
+      onClick: submit,
+    }, busy ? t('onboardingConnecting') : t('onboardingConnect')),
+    h('span', {
+      className: 'cvc2-note',
+      'data-kind': error.length > 0 ? 'error' : '',
+      'data-cvc': 'onboarding-note',
+    }, error.length > 0 ? `${t('onboardingError')}: ${error}` : ''),
+  ),
+  done !== null
+    ? h('p', { className: 'cvc2-ok', 'data-cvc': 'onboarding-result' }, `${t('onboardingDone')}: ${done.provider} · ${done.models}`)
+    : null,
+  )
+}
+
 /** Значок секции в навигации настроек: каталог, коэффициент и баланс вместе. */
 export function NavIcon({ size = 16 }) {
   return h('svg', {
@@ -480,6 +598,24 @@ export function SettingsPage({ t, store, embedded = false }) {
     }
   }, [store, t])
 
+  // Онбординг пишет патч сразу (как и переключатель домена): это настройка
+  // подключения, а не черновик формы, и зависит только от введённого ключа.
+  const onOnboard = React.useCallback(async (input) => {
+    setBusy('onboard')
+    setNote(null)
+    try {
+      const result = await store.onboard(input)
+      setSnapshot(store.getState())
+      setNote({ kind: 'ok', text: t('onboardingDone') })
+      return result
+    } catch (error) {
+      setNote({ kind: 'error', text: `${t('onboardingError')}: ${messageOf(error)}` })
+      throw error
+    } finally {
+      setBusy('')
+    }
+  }, [store, t])
+
   if (snapshot.config === null) {
     return h('div', { className: 'cvc2-page', 'data-cvc': 'page' },
       h(embedded ? 'h3' : 'h2', { className: embedded ? 'cvc2-embedded-title' : undefined }, t('title')),
@@ -505,6 +641,16 @@ export function SettingsPage({ t, store, embedded = false }) {
   return h('div', { className: 'cvc2-page', 'data-cvc': 'page' },
     h(embedded ? 'h3' : 'h2', { className: embedded ? 'cvc2-embedded-title' : undefined }, t('title')),
     embedded ? null : h('p', { className: 'cvc2-desc' }, t('desc')),
+
+    h(OnboardingBlock, {
+      t,
+      onboarding: snapshot.onboarding,
+      config: snapshot.config,
+      busy: busy === 'onboard',
+      disabled,
+      onOnboard,
+      key: 'onboarding',
+    }),
 
     h('div', { className: 'cvc2-group', 'data-group': 'features', key: 'features' },
       h('h3', null, t('groupFeatures')),

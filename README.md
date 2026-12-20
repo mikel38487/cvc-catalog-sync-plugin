@@ -57,6 +57,11 @@ If there is no such route, the catalog and the balance have nobody to read:
 plan and apply report that no route was found, and the balance panel says so.
 The settings page itself still works, because it is also the switchboard.
 
+The plugin can create that route itself: open **Settings → CVC** and use the
+**Connect CheapVibeCode** block (see [Onboarding](#onboarding)). The route is
+found by its `baseURL` host (`providers.match`), not by its name: a renamed
+provider keeps working, and `catalog.provider` is only a hint.
+
 ## Install
 
 Ask the DSH agent to install the bundle from npm:
@@ -143,6 +148,49 @@ requests** lists the domain that answered the catalog, the balance and the last
 intercepted model request; a row without data says so instead of showing the
 configured domain as if it had worked.
 
+## Onboarding
+
+The **Connect CheapVibeCode** block at the top of **Settings → CVC** sets up the
+route from scratch. It is shown while the profile has no CVC route (no enabled
+`llm-pi-ai` route whose `baseURL` matches `providers.match`) or the route has no
+configured key; once both are in place it collapses into a one-line status.
+
+1. Paste the API key from the CheapVibeCode account. The field is a password
+   input; the key is sent to the host in the `POST /cvc/onboard` body and is
+   never returned, logged or written into the profile patch.
+2. Optional: the new route key (default `cheapvibecode`, lowercase letters,
+   digits and hyphens), the domain (one of `providers.endpoints`) and the
+   default model id (empty picks `gpt-5.6-terra` if the catalog has it, else
+   the first text model).
+3. Press **Connect CheapVibeCode**. The host checks the key with
+   `GET {baseURL}/models`, fetches the installer's reasoning levels, builds the
+   models with the same rules as catalog sync, stores the key through
+   `ctx.credentials.set()` and writes the provider profile — `displayName`,
+   `apiKeyEnv`, `api: openai-completions`, `baseURL`, `compat` and `models` —
+   through `ctx.configEditor.edit()`. If the profile has no `llm-pi-ai` row at
+   all, it is inserted as a whole.
+4. When the checkbox is on (the default), the chosen model is written into
+   `agent-default-model` through `ctx.agentDefaultModel.saveSelection()` (or
+   the row itself when the service is absent), with the installer's preferred
+   reasoning level (`high`, then `max`). With `syncAllowlist` on, the subagent
+   `allowedModels` list is aligned to the new catalog as well.
+
+A route that already matches `providers.match` is reused — whatever its key is,
+and with its custom fields (`displayName`, `baseURL`, `api`, `compat`, headers)
+left intact; only `models` are refreshed. The lookup uses the `baseURL` host,
+not the name: a stale `catalog.provider` hint or a renamed provider is fine.
+Several CVC routes without a hint, or a hint naming an existing non-CVC route,
+answer `409` instead of guessing. A key that is already configured (environment
+or credential store) can be used by leaving the field empty. If the credential
+store rejects the key, the profile is not touched.
+
+The same action is `POST /cvc/onboard` with `{apiKey?, provider?, baseURL?,
+defaultModel?, reasoningEffort?, setDefault?}`; the answer is `{ok, provider,
+baseURL, usedBaseURL, created, models, levelsSource, defaultModel,
+reasoningEffort, keyStored, warnings}`. `usedBaseURL` is the domain that
+actually answered the key check when automatic fallback was in play; the route
+keeps the requested `baseURL`.
+
 ## Configuration
 
 Override the row in the profile patch by id `cvc-catalog-sync` — or use the
@@ -170,7 +218,7 @@ need to be present:
       modelFallback: true               # experimental: retry model requests on the next domain
       timeoutMs: 20000
     catalog:
-      provider: cheapvibecode           # route key whose models are written
+      provider: ''                      # optional route-name hint; empty = find the route by baseURL
       autoSync: true                    # startup run plus interval runs
       intervalHours: 24                 # 0 turns the timer off; below a minute is raised
       startupDelayMs: 5000
@@ -255,13 +303,18 @@ empty catalog cannot wipe a working list.
 | `plan` | Fetch, build, return the diff, write nothing |
 | `apply` | Fetch and write (refused by the size guard or by a stale catalog unless `force: true`) |
 
-Both actions require the enabled CVC route named by `catalog.provider` in the
-addressable row selected by `providers.entryId`. They never substitute another
-row or route. Apply rechecks that target under the editor lock before changing
-models or the allowlist. If the target changes, run the check again; `force`
-does not bypass this check. A run also reports the model diff, the level source,
-allowlist changes and warnings. The HTTP API reports conflicts such as a missing
-route, a changed target or a refusal by the catalog guard with `409`.
+Both actions need an enabled CVC route in the addressable row selected by
+`providers.entryId`. The route is resolved by `baseURL`: `providers.match`
+hosts identify CheapVibeCode, and `catalog.provider` is only a name hint — if
+the route was renamed, the hint is stale, or the field is empty, the single
+matching route is used. A hint naming an existing CVC route picks that route;
+a hint naming an existing non-CVC route, no CVC route at all, or several CVC
+routes without a hint answer `409` with the list of candidates. Apply rechecks
+that target under the editor lock before changing models or the allowlist. If
+the target changes, run the check again; `force` does not bypass this check. A
+run also reports the model diff, the level source, allowlist changes and
+warnings. The HTTP API reports conflicts such as a missing route, a changed
+target or a refusal by the catalog guard with `409`.
 
 ## The coefficients
 
@@ -378,12 +431,14 @@ Automatic failover covers a request while the feature switch is on, but sometime
 you want the route itself to point at the working domain. The **CheapVibeCode domain** block on the settings
 page draws one button per entry of `providers.endpoints`: the label is the
 hostname, the tooltip is the full URL, and the current domain is marked and
-disabled. One click writes `providers[catalog.provider].baseURL` in the
-`llm-pi-ai` row through `configEditor.edit()`, so the file comments and every
-other field and route stay intact, and drops the catalog cache so the next
-request goes to the new domain. There is no Save button here: it is an emergency
-switch, not a setting. These buttons are also the manual way to change the domain
-while automatic fallback is off.
+disabled. One click writes the `baseURL` of the CVC route resolved by
+`providers.match` (the same resolution as catalog sync: a renamed provider is
+found by its `baseURL`, `catalog.provider` is only a hint) in the `llm-pi-ai`
+row through `configEditor.edit()`, so the file comments and every other field
+and route stay intact, and drops the catalog cache so the next request goes to
+the new domain. There is no Save button here: it is an emergency switch, not a
+setting. These buttons are also the manual way to change the domain while
+automatic fallback is off.
 
 The same thing over HTTP is `POST /cvc/endpoint` with `{baseURL}`. The address
 must be present in `providers.endpoints` (`400` otherwise), and a missing or
@@ -446,9 +501,10 @@ prefix is not registered; the enabled agent tools are still available.
 
 | Method | Path | Body | Answer |
 |---|---|---|---|
-| GET | `/cvc/state` | — | `{version, features, config, configShape, status, lastRun, patchPath, rowId, endpoint, lastBalance, lastModelRequest}` |
-| PUT | `/cvc/config` | `{config}` | `{ok, config, features, configShape, endpoint, lastBalance, lastModelRequest}`; on error `400` with `fields` |
-| POST | `/cvc/endpoint` | `{baseURL}` | `{ok, config, features, endpoint, lastBalance, lastModelRequest}`; `400` when the address is not in `providers.endpoints`, `409` when the row or the route is missing or ambiguous |
+| GET | `/cvc/state` | — | `{version, features, config, configShape, status, lastRun, patchPath, rowId, endpoint, lastBalance, lastModelRequest, onboarding}` |
+| PUT | `/cvc/config` | `{config}` | `{ok, config, features, configShape, endpoint, lastBalance, lastModelRequest, onboarding}`; on error `400` with `fields` |
+| POST | `/cvc/endpoint` | `{baseURL}` | `{ok, config, features, endpoint, lastBalance, lastModelRequest, onboarding}`; `400` when the address is not in `providers.endpoints`, `409` when the row or the route is missing or ambiguous |
+| POST | `/cvc/onboard` | `{apiKey?, provider?, baseURL?, defaultModel?, reasoningEffort?, setDefault?}` | `{ok, provider, baseURL, usedBaseURL, created, models, levelsSource, defaultModel, reasoningEffort, keyStored, warnings}`; `400` on bad input, `401` when the key is rejected, `409` on a route conflict, `502` on another upstream failure |
 | POST | `/cvc/run` | `{action: 'plan' \| 'apply', force?}` | the run result |
 | GET | `/cvc/coefficients` | — | `{models, providers, fetchedAt, stale}`; `404` when the function is off |
 | GET | `/cvc/balance` | — | `{providers, fetchedAt}`; `404` when the function is off |
@@ -462,6 +518,9 @@ panel already took — `{fetchedAt, providers: [{provider, displayName, usedDoma
 fallback, attempts, balanceUnits, balanceError}]}` — or `null` before the first
 reading; opening the page never spends a balance request. `lastModelRequest` is
 the report of the last intercepted model request, or `null`.
+`onboarding` is `{routeConfigured, provider, baseURL, apiKeyRef, keyConfigured,
+keySource, keyWritable, candidates, hint}` — the block the settings page uses
+to show the connection form or its status; it never contains the key itself.
 
 Both write routes answer with the same fresh blocks, so the page needs no second
 request: `PUT /cvc/config` returns the new `endpoint` (saving can change

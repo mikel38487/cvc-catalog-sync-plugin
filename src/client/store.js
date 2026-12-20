@@ -10,6 +10,9 @@
  *   стор без дополнительного запроса;
  * - `POST /cvc/endpoint` — `{baseURL}`; переключает домен маршрута CVC, ответ
  *   той же формы плюс свежий блок `endpoint`.
+ * - `POST /cvc/onboard` — `{apiKey?, provider?, baseURL?, defaultModel?,
+ *   reasoningEffort?, setDefault?}`; подключает CVC к профилю, затем стор
+ *   перечитывает `GET /cvc/state`, чтобы блок онбординга стал «подключено».
  *
  * Подписки синхронные и возвращают отписку: поверхности (бейджи, кнопка
  * баланса) должны снимать свои регистрации из `ctx.effect`.
@@ -42,6 +45,7 @@ export function initialState() {
     endpoint: null,
     lastBalance: null,
     lastModelRequest: null,
+    onboarding: null,
   }
 }
 
@@ -62,6 +66,31 @@ export function readEndpoint(value, previous = null) {
       ? source.endpoints.filter((item) => typeof item === 'string' && item.trim().length > 0)
       : [],
     retries: Number.isFinite(source.retries) ? source.retries : 0,
+  }
+}
+
+/**
+ * Разобрать блок онбординга из ответа хоста.
+ *
+ * @param {unknown} value - поле `onboarding`.
+ * @param {object | null} [previous] - прежнее значение.
+ * @returns {object | null} нормализованный блок или `null`.
+ */
+export function readOnboarding(value, previous = null) {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return previous ?? null
+  const source = /** @type {any} */ (value)
+  return {
+    routeConfigured: source.routeConfigured === true,
+    provider: typeof source.provider === 'string' ? source.provider : '',
+    baseURL: typeof source.baseURL === 'string' ? source.baseURL : '',
+    apiKeyRef: typeof source.apiKeyRef === 'string' ? source.apiKeyRef : '',
+    keyConfigured: source.keyConfigured === true,
+    keySource: typeof source.keySource === 'string' ? source.keySource : '',
+    keyWritable: source.keyWritable === true,
+    candidates: Array.isArray(source.candidates)
+      ? source.candidates.filter((item) => typeof item === 'string')
+      : [],
+    hint: typeof source.hint === 'string' ? source.hint : '',
   }
 }
 
@@ -134,6 +163,7 @@ export function applyState(payload, previous) {
     endpoint: readEndpoint(body.endpoint, previous?.endpoint),
     lastBalance: readLastBalance(body.lastBalance, previous?.lastBalance),
     lastModelRequest: objectOrNull(body.lastModelRequest, previous?.lastModelRequest),
+    onboarding: readOnboarding(body.onboarding, previous?.onboarding),
   }
 }
 
@@ -166,6 +196,7 @@ export function applySaved(payload, previous) {
     endpoint: readEndpoint(body.endpoint, previous.endpoint),
     lastBalance: readLastBalance(body.lastBalance, previous.lastBalance),
     lastModelRequest: objectOrNull(body.lastModelRequest, previous.lastModelRequest),
+    onboarding: readOnboarding(body.onboarding, previous.onboarding),
   }
 }
 
@@ -366,6 +397,26 @@ export function createStore(options = {}) {
       const payload = await call('POST', '/endpoint', { baseURL })
       commit(applySaved(payload, state))
       return state
+    },
+
+    /**
+     * Подключить CheapVibeCode к профилю.
+     *
+     * После успеха стор перечитывает `/cvc/state`: в ответе онбординга нет
+     * всего состояния (только итог), а блок должен сразу показать «подключено».
+     * Ошибка перечитывания не отменяет уже выполненное подключение.
+     *
+     * @param {Record<string, unknown>} input - `apiKey`, `provider`, `baseURL`, `defaultModel`, `setDefault`.
+     * @returns {Promise<Record<string, unknown>>} итог онбординга.
+     */
+    async onboard(input) {
+      const result = await call('POST', '/onboard', input)
+      try {
+        await store.refresh()
+      } catch {
+        // Итог подключения важнее неудавшегося обновления состояния.
+      }
+      return result
     },
 
     /**

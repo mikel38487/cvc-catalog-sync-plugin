@@ -205,15 +205,125 @@ test('нет строки llm-pi-ai — понятная ошибка, файл 
   assert.equal(harness.state.writes, 0)
 })
 
-test('нет маршрута провайдера — понятная ошибка', async () => {
+/** Переименовать единственный CVC-маршрут стенда: cheapvibecode → name. */
+function renameProvider(harness, name) {
+  const profiles = harness.modelEntry.options.config.providers
+  profiles[name] = profiles.cheapvibecode
+  delete profiles.cheapvibecode
+  return profiles
+}
+
+test('переименованный провайдер: каталог пишется в маршрут, найденный по baseURL', async () => {
   const harness = makeHarness({
-    config: { catalog: { autoSync: false, provider: 'missing' } },
+    editor: makeEditor({ models: [model('old')], allowlist: [{ provider: 'mycvc', model: 'old' }] }),
+  })
+  renameProvider(harness, 'mycvc')
+  mount(harness)
+  const { value } = await run(harness, { action: 'apply' })
+  assert.equal(value.ok, true, value.error)
+  assert.equal(value.provider, 'mycvc')
+  assert.equal(value.applied, true)
+  const profiles = harness.modelEntry.options.config.providers
+  assert.deepEqual(profiles.mycvc.models.map((entry) => entry.id), ['m-a', 'm-b'])
+  assert.equal(profiles.cheapvibecode, undefined)
+  assert.deepEqual(harness.allowEntry.options.config.allowedModels.map((entry) => entry.provider), ['mycvc', 'mycvc'])
+})
+
+test('строка провайдеров с другим id находится по имени пакета и каталог пишется', async () => {
+  const harness = makeHarness({ editor: makeEditor({ models: [], allowlist: [] }) })
+  harness.modelEntry.options.id = 'my-custom-llm-row'
+  harness.modelEntry.options.name = '@deepseek-ai/dsh-llm-pi-ai'
+  mount(harness)
+  const { value } = await run(harness, { action: 'apply' })
+  assert.equal(value.ok, true, value.error)
+  assert.deepEqual(
+    harness.modelEntry.options.config.providers.cheapvibecode.models.map((entry) => entry.id),
+    ['m-a', 'm-b'],
+  )
+})
+
+test('пустая строка llm-pi-ai не прячет переименованную строку с маршрутами', async () => {
+  const renamed = {
+    options: {
+      id: 'my-llm',
+      name: '@deepseek-ai/dsh-llm-pi-ai',
+      config: { providers: { mycvc: { baseURL: 'https://ru.cheapvibecode.ru/v1', models: [] } } },
+    },
+    fiber: { state: 'active' },
+  }
+  const editor = makeEditor({ models: [], allowlist: [], extraEntries: [renamed] })
+  editor.modelEntry.options.config = {}
+  const harness = makeHarness({ editor })
+  mount(harness)
+  const { value } = await run(harness, { action: 'apply' })
+  assert.equal(value.ok, true, value.error)
+  assert.deepEqual(
+    renamed.options.config.providers.mycvc.models.map((entry) => entry.id),
+    ['m-a', 'm-b'],
+  )
+  assert.deepEqual(editor.modelEntry.options.config, {}, 'пустая декларативная строка не тронута')
+})
+
+test('устаревшее catalog.provider не мешает найти переименованный маршрут по baseURL', async () => {
+  const harness = makeHarness({
+    config: { catalog: { autoSync: false, provider: 'cheapvibecode' } },
     editor: makeEditor({ models: [], allowlist: [] }),
   })
+  renameProvider(harness, 'mycvc')
+  mount(harness)
+  const { value } = await run(harness, { action: 'plan' })
+  assert.equal(value.ok, true, value.error)
+  assert.equal(value.provider, 'mycvc')
+  assert.deepEqual([...value.added].sort(), ['m-a', 'm-b'])
+})
+
+test('нет ни одного CVC-маршрута — понятная ошибка', async () => {
+  const harness = makeHarness({ editor: makeEditor({ models: [], allowlist: [] }) })
+  const profiles = renameProvider(harness, 'other')
+  profiles.other.baseURL = 'https://provider.example/v1'
   mount(harness)
   const { value } = await run(harness, { action: 'plan' })
   assert.equal(value.ok, false)
-  assert.match(value.error, /provider route "missing" is not configured/)
+  assert.match(value.error, /no CVC provider route found in "llm-pi-ai" by baseURL/)
+  assert.match(value.error, /providers\.match: cheapvibecode\.ru/)
+})
+
+test('несколько CVC-маршрутов без подсказки — ошибка с кандидатами', async () => {
+  const harness = makeHarness({ editor: makeEditor({ models: [], allowlist: [] }) })
+  const profiles = harness.modelEntry.options.config.providers
+  profiles.second = { ...profiles.cheapvibecode, baseURL: 'https://cheapvibecode.ru/v1', models: [] }
+  mount(harness)
+  const { value } = await run(harness, { action: 'plan' })
+  assert.equal(value.ok, false)
+  assert.match(value.error, /several CVC provider routes match providers\.match in "llm-pi-ai": cheapvibecode, second/)
+  assert.match(value.error, /set catalog\.provider to one of them/)
+})
+
+test('подсказка catalog.provider выбирает нужный из нескольких CVC-маршрутов', async () => {
+  const harness = makeHarness({
+    config: { catalog: { autoSync: false, provider: 'second' } },
+    editor: makeEditor({ models: [], allowlist: [] }),
+  })
+  const profiles = harness.modelEntry.options.config.providers
+  profiles.second = { ...profiles.cheapvibecode, baseURL: 'https://cheapvibecode.ru/v1', models: [] }
+  mount(harness)
+  const { value } = await run(harness, { action: 'plan' })
+  assert.equal(value.ok, true, value.error)
+  assert.equal(value.provider, 'second')
+})
+
+test('подсказка на существующий не-CVC маршрут не подменяется другим молча', async () => {
+  const harness = makeHarness({
+    config: { catalog: { autoSync: false, provider: 'other' } },
+    editor: makeEditor({ models: [], allowlist: [] }),
+  })
+  const profiles = harness.modelEntry.options.config.providers
+  profiles.other = { baseURL: 'https://provider.example/v1', models: [] }
+  mount(harness)
+  const { value } = await run(harness, { action: 'plan' })
+  assert.equal(value.ok, false)
+  assert.match(value.error, /provider route "other" is not a CVC route/)
+  assert.match(value.error, /https:\/\/provider\.example\/v1/)
 })
 
 test('stale каталог: plan показывает дифф с предупреждением, apply отказывает 409', async () => {
