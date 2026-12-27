@@ -385,7 +385,7 @@ test('buildModels ограничивает унаследованный maxToken
   assert.equal(warnings.length, 1)
   assert.match(
     warnings[0],
-    /model legacy: maxTokens 1048576 from the current entry blocks model switching in DSH \(window minus maxTokens is 0, minimum 78020\); reduced to 262144/,
+    /model legacy: maxTokens 1048576 from the current entry blocks model switching on DSH 0\.2\.2–0\.3\.0-rc\.3 \(window minus maxTokens is 0, minimum 78020\); reduced to 262144/,
   )
 })
 
@@ -406,7 +406,7 @@ test('buildModels не трогает ручной maxTokens, с которым 
   assert.equal(over.warnings.length, 1)
   assert.match(
     over.warnings[0],
-    /maxTokens 121981 from the current entry blocks model switching in DSH \(window minus maxTokens is 78019, minimum 78020\); reduced to 50000/,
+    /maxTokens 121981 from the current entry blocks model switching on DSH 0\.2\.2–0\.3\.0-rc\.3 \(window minus maxTokens is 78019, minimum 78020\); reduced to 50000/,
   )
   // Значение из каталога ограничивается до четверти окна молча: это заявленное правило.
   const advertised = buildModels([{ ...catalog[0], max_output_tokens: 64000 }], null, [], {})

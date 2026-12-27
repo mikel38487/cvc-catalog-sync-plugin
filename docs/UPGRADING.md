@@ -24,7 +24,7 @@ is silent by design, and the check list is how you see that all three are alive.
    ```
 
 2. Note the running DSH version (`Settings → About`, or the version in the
-   window title). 2.0.0 supports `>=0.2.2-rc.3 <0.4.0`.
+   window title). The 2.x line supports `>=0.2.2-rc.3 <0.5.0-0`.
    Installing from npm and running the plugin need Node 20 or newer; rebuilding
    `client.js` from `src/client/**` needs Node `^22.18` or `>=24.11`, and the
    published package already contains the compiled file, so an ordinary upgrade
@@ -214,7 +214,7 @@ them either way.
    ```
 
 2. Запомните работающую версию DSH (**Настройки → О программе** или версия в
-   заголовке окна). 2.0.0 поддерживает `>=0.2.2-rc.3 <0.4.0`.
+   заголовке окна). Линия 2.x поддерживает `>=0.2.2-rc.3 <0.5.0-0`.
    Установка из npm и работа плагина требуют Node 20 или новее; пересборка
    `client.js` из `src/client/**` — Node `^22.18` или `>=24.11`, но собранный
    файл уже лежит в опубликованном пакете, поэтому обычное обновление сборку не

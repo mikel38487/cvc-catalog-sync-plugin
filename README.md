@@ -47,7 +47,7 @@ Full-size screens: [settings](docs/screenshots/settings.png),
 
 ## Requirements
 
-- DeepSeek Harness `>=0.2.2-rc.3 <0.4.0`;
+- DeepSeek Harness `>=0.2.2-rc.3 <0.5.0-0`;
 - Node.js 20 or newer;
 - a provider route in `llm-pi-ai` whose `baseURL` points at a
   `cheapvibecode.ru` host (default `https://ru.cheapvibecode.ru/v1`), with its
@@ -272,15 +272,18 @@ What a run does:
    `none` level becomes `off: none`, and `gpt-image*` and models without text
    output are skipped. One rule deliberately differs from the installer:
    `maxTokens` is `min(max_output_tokens, contextWindow / 4)`. DSH treats a
-   model's `maxTokens` as the default request cap and reserves it against the
-   context window when compacting, so a cap equal to the window (for example
-   a model whose advertised output is as large as its context) made every
-   mid-session switch to that model fail with `MODEL_SWITCH_COMPACTION_FAILED`.
-   With DSH's default compaction settings a model can be switched to when
-   `contextWindow − maxTokens` is at least 78 020 tokens; the quarter-window
-   cap guarantees that for windows of 104 026 tokens and larger. A manual
+   model's `maxTokens` as the default request cap. On DSH 0.2.2–0.3.0-rc.3
+   `compaction-basic` also reserved it against the context window, so a cap
+   equal to the window (for example a model whose advertised output is as large
+   as its context) made every mid-session switch to that model fail with
+   `MODEL_SWITCH_COMPACTION_FAILED`; with those versions' default compaction
+   settings a model could be switched to when `contextWindow − maxTokens` was
+   at least 78 020 tokens. DSH 0.3.0-rc.4 changed the default retention form
+   (`retainTail: false`) and DSH 0.4 no longer deducts the request output cap
+   from the pressure trigger, so the quarter-window cap is kept as a
+   conservative output cap and for the earlier supported lines. A manual
    `maxTokens` inherited from the patch while the catalog is silent is kept as
-   long as DSH can still switch to the model. One that blocks switching is
+   long as the legacy check accepts it. One that fails the legacy check is
    reduced to a quarter of the window when the window is 104 026 tokens or
    larger, and the run then reports a warning; in a smaller window no value
    helps, so the manual one is left as is.
@@ -544,7 +547,9 @@ API: the `settings.section` and `settings.section.icon` slots, the
 balance panel does not use `shell.overlay`; it is positioned inside the sidebar
 slot. [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) lists each surface with its
 failure mode and the client modules the manifest declares via
-`dsh.client.inject`.
+`dsh.client.inject`. The current release (2.2.1) is checked on DSH `0.4.0-rc.1`;
+the declared range is `>=0.2.2-rc.3 <0.5.0-0` and lives in the top-level
+`engines.dsh` of `package.json`.
 
 ## Limits
 

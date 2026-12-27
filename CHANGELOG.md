@@ -13,6 +13,55 @@ under one prefix.
 
 ## [Unreleased]
 
+## [2.2.1] - 2026-12-27
+
+### English
+
+- **The DSH 0.4 compatibility range is now in the field DSH reads.** The range
+  moved from `dsh.engines.dsh` to the top-level `engines.dsh` beside
+  `engines.node`; DSH 0.2–0.4 reads the top-level field and ignores the nested
+  one, so the old range was never enforced. The range is widened to
+  `>=0.2.2-rc.3 <0.5.0-0`. Checked with the real
+  `evaluatePluginCompatibility` from DSH 0.4.0-rc.1: `0.4.0-rc.1` and `0.4.0`
+  are compatible, `0.5.0` and its prereleases are refused with `engines.dsh`.
+- **Checked on DSH 0.4.0-rc.1.** Reviewed the upgrade guides from
+  `0.3.0-rc.2` through `0.4.0-alpha.3` and the installed sources: the Host
+  tools, the `/cvc` routes (`auth: 'required'` and `PeerScope`),
+  `configEditor`, `credentials`, the four Client slots,
+  `data-model-id`/`data-provider-id` and the used `--dsw-alias-*` theme tokens
+  are unchanged. `llm-pi-ai` still accepts the model fields the plugin writes
+  and the same reasoning levels. A standalone smoke against the installed
+  `WebServer` passed the HTTP auth contract with zero repeated `admit()` calls.
+  No Host or Client code changes were needed.
+- **Compaction note.** DSH 0.4 no longer deducts the request output cap from
+  the `compaction-basic` pressure trigger. The quarter-of-window `maxTokens`
+  cap is kept for the supported 0.2.x–0.3.x lines and as a conservative output
+  cap; on 0.4 it is not required to avoid `MODEL_SWITCH_COMPACTION_FAILED`.
+  The `buildModels` warning now names "DSH 0.2.2–0.3.0-rc.3".
+
+### Русский
+
+- **Диапазон совместимости с DSH теперь в том поле, которое читает DSH.**
+  Диапазон перенесён из `dsh.engines.dsh` в верхнеуровневый `engines.dsh`
+  рядом с `engines.node`: DSH 0.2–0.4 читает верхнеуровневое поле и игнорирует
+  вложенное, поэтому старый диапазон не проверялся. Диапазон расширен до
+  `>=0.2.2-rc.3 <0.5.0-0`. Проверено настоящей `evaluatePluginCompatibility` из
+  DSH 0.4.0-rc.1: `0.4.0-rc.1` и `0.4.0` совместимы, `0.5.0` и его prerelease
+  отклоняются с `engines.dsh`.
+- **Проверено на DSH 0.4.0-rc.1.** Просмотрены upgrade-guide с `0.3.0-rc.2` по
+  `0.4.0-alpha.3` и исходники установленной версии: Host-инструменты, маршруты
+  `/cvc` (`auth: 'required'` и `PeerScope`), `configEditor`, `credentials`,
+  четыре клиентских слота, `data-model-id`/`data-provider-id` и используемые
+  токены темы `--dsw-alias-*` не изменились. `llm-pi-ai` по-прежнему принимает
+  поля моделей, которые пишет плагин, и те же уровни мышления. Standalone smoke
+  на установленном `WebServer` прошёл контракт HTTP-авторизации без повторных
+  вызовов `admit()`. Правок кода хоста и клиента не потребовалось.
+- **Про сжатие.** DSH 0.4 больше не вычитает лимит вывода запроса из порога
+  давления `compaction-basic`. Ограничение `maxTokens` четвертью окна
+  оставлено для поддерживаемых линий 0.2.x–0.3.x и как консервативный лимит
+  вывода; на 0.4 оно не нужно для обхода `MODEL_SWITCH_COMPACTION_FAILED`.
+  Предупреждение `buildModels` теперь называет «DSH 0.2.2–0.3.0-rc.3».
+
 ## [2.2.0] - 2026-12-20
 
 ### English
@@ -626,7 +675,8 @@ First public release.
   linearly, slash trimming no longer uses a regular expression, and the settings
   routes were narrowed to the ones the page needs.
 
-[Unreleased]: https://github.com/mikel38487/cvc-catalog-sync-plugin/compare/v2.2.0...HEAD
+[Unreleased]: https://github.com/mikel38487/cvc-catalog-sync-plugin/compare/v2.2.1...HEAD
+[2.2.1]: https://github.com/mikel38487/cvc-catalog-sync-plugin/compare/v2.2.0...v2.2.1
 [2.2.0]: https://github.com/mikel38487/cvc-catalog-sync-plugin/compare/v2.1.0...v2.2.0
 [2.1.0]: https://github.com/mikel38487/cvc-catalog-sync-plugin/compare/v2.0.7...v2.1.0
 [2.0.7]: https://github.com/mikel38487/cvc-catalog-sync-plugin/compare/v2.0.6...v2.0.7

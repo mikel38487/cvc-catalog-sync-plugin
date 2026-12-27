@@ -9,21 +9,29 @@ maintainer's checklist for a DSH update; the user-facing requirements are in
 
 | What | Range |
 | --- | --- |
-| DSH | `>=0.2.2-rc.3 <0.4.0` |
+| DSH | `>=0.2.2-rc.3 <0.5.0-0` |
 | Node.js, plugin runtime | `>=20` |
 | Node.js, building `client.js` | `>=22.18` (`tsdown`) |
 
-The DSH range is declared in `dsh.engines.dsh` of `package.json`. Current DSH
-checks that field when installing and activating the bundle; when it is present,
-DSH peer dependency ranges do not override it. Keep the lower prerelease suffix
-exact: a range written for a final release does not automatically accept its RC.
+The DSH range is declared in the top-level `engines.dsh` of `package.json`, beside
+`engines.node`. DSH 0.2–0.4 reads that field when installing and activating the
+bundle; when it is present, DSH peer dependency ranges do not override it. Keep
+the lower prerelease suffix exact: a range written for a final release does not
+automatically accept its RC. DSH evaluates the range with
+`semver.satisfies(..., { includePrerelease: true })`: the former `<0.4.0` also
+matched `0.4.0-rc.1`, while final `0.4.0` would have been refused. Releases before
+2.2.1 declared the range under `dsh.engines.dsh`, which DSH ignores; 2.2.1 moved
+it to the top-level field.
 
 The development line used for the merge and the original live checks was DSH
 `0.2.2-rc.5`: `@deepseek-ai/schemastery` 3.19.0 resolves from the installation
 directory, and a volatile field edit arrives as `loader/volatile-update` without a
 second `apply`. That covers the mechanics this plugin depends on. Versions 2.0.5
 and 2.0.7 check the browser entry and host HTTP authorization against DSH
-`0.3.0-rc.1`; the supported range is unchanged. Every other slot and service
+`0.3.0-rc.1`. Version 2.2.1 is checked against DSH `0.4.0-rc.1`: the upgrade
+guides from `0.3.0-rc.2` through `0.4.0-alpha.3`, the installed sources, the real
+`evaluatePluginCompatibility`, the live Host tool, the Client registrations and a
+standalone smoke against the installed `WebServer`. Every other slot and service
 listed in this document was exercised by the test suites against fakes of the
 shapes named here, not against a second DSH release.
 
@@ -43,6 +51,62 @@ admission for a route declared with `auth: 'required'` and passes the resulting
 new contract. A missing or malformed Peer returns `503`, an aborted Peer `401`.
 Without either authorization contract the plugin deliberately does not register
 `/cvc`, while host tools remain available.
+
+### DSH 0.4.0-rc.1
+
+The upgrade guides from `0.3.0-rc.2` through `0.4.0-alpha.3` were read against the
+plugin's surfaces. The applicable items and their outcome:
+
+| Guide item | Outcome |
+| --- | --- |
+| `cordis-event-options` (0.4.0-alpha.1) | no change: the plugin's `ctx.on('loader/volatile-update', ...)` has no third argument |
+| `cordis-associate-colon` (0.4.0-alpha.1) | no change: the plugin injects plain service keys (`webServer`, `connection`, `settings`, `configEditor`, `tools`, `credentials`, `agentDefaultModel`) |
+| `compaction-pressure-trigger` (0.4.0-alpha.1) | no code change; see the note below |
+| `pi-ai-1-11-model-catalog` (0.4.0-alpha.1) | not applicable: the plugin writes its own `models` list into the CVC route; the built-in pi-ai catalog is not used |
+| `cordis-std-timer` (0.4.0-alpha.2) | no change: the plugin uses global timers and does not inject `timer` |
+| `llm-type-map-declarations` (0.4.0-alpha.3) | not applicable: the plugin declares no LLM map entries |
+| `compaction-basic-retain-keys` (0.3.0-rc.4) | no code change: the plugin does not configure `compaction-basic`; this is why the 78 020-token budget is exact only for 0.2.2–0.3.0-rc.3 with the default policy (`retainTail` defaults to `false` from 0.3.0-rc.4) |
+| `compaction-summary-output-room` (0.3.0-rc.4) | no code change: the plugin does not configure `compaction-basic`; the check applies to the compaction policy, not the model's `maxTokens` |
+| `credentials-required-at-startup` (0.3.0-rc.4) | not applicable: the `credentials` row is DSH-owned; the plugin injects the service but does not create or remove the row |
+| `tool-registry-selector` (0.3.0-rc.4) | not applicable: the plugin calls `ctx.tools.register` and does not compose a preset or profile tool registry |
+| `pi-ai-1-10-model-catalog` (0.3.0-rc.2) | not applicable: built-in pi-ai catalog; the CVC route uses its own `models` list |
+| `transcript-width-variables` (0.4.0-alpha.2) | not applicable: the plugin renders in Settings and the sidebar, not in the Chat transcript |
+
+The remaining guides in those directories concern agent lifecycle, sessions,
+workspaces, Forge, Computer Use, the chat transcript, team mode, schedules and the
+PTC runtime; the plugin uses none of those surfaces.
+
+Checked in the installed `0.4.0-rc.1` sources: `WebRoute` still accepts
+`auth: 'required'` and passes a `PeerScope` with the same members (`id`, `ctx`,
+`principal`, `signal`, `interactions`, `dispose`) to the handler;
+`configEditor.edit/insert`, `credentials.resolve/describe/set`,
+`agentDefaultModel.saveSelection`, `tools.register`,
+`settings.configure({ auto: false })` and `loader/volatile-update` keep their
+signatures; the `settings.section`, `settings.section.icon`,
+`plugins.bundle.config` and `sidebar.footer.action` slots exist; `ModelSelect.tsx`
+still writes `data-provider-id` and `data-model-id`; the used `--dsw-alias-*`
+variables, including `--dsw-alias-bg-layer-3`, are still defined. `llm-pi-ai`
+still accepts the model fields the plugin writes (`name`, `contextWindow`,
+`maxTokens`, `input`, `reasoningEfforts`, `compat`) and the same reasoning levels
+(`off/minimal/low/medium/high/xhigh/max`).
+
+A standalone smoke against the installed `0.4.0-rc.1` `WebServer` and the plugin's
+router passed: a valid `PeerScope` returned `200`, a missing cookie `401`, a
+cross-site request `403`, an allow-without-Peer `503`, an aborted Peer `401`, a
+malformed Peer `503`, and the plugin made zero repeated `admit()` calls.
+
+DSH 0.4 changed `compaction-basic`: the pressure trigger is now
+`floor(min(W × thresholdRatio, W − headroomTokens))` (defaults `0.9` and
+`32768`) and no longer deducts the request output cap `O`; the summary request
+must leave `minSummaryTokens` of output, and a window no larger than `O` is an
+error only under `retainTail: true` with `retainRatio`. The plugin keeps
+`capMaxTokens` (a quarter of the window) as a conservative output cap and for
+the earlier supported lines: the 78 020-token budget rule was exact for DSH
+0.2.2–0.3.0-rc.3 with the default policy, while DSH 0.3.0-rc.4 already changed
+the default retention form to `retainTail: false`. On 0.4 the cap is not
+required to avoid `MODEL_SWITCH_COMPACTION_FAILED`. `keepOrCapInheritedMaxTokens`
+still trims an inherited manual value when `W − O < 78 020`; its warning names
+`DSH 0.2.2–0.3.0-rc.3`.
 
 Node 22.18 is needed only to rebuild the browser half. The published package
 contains the compiled `client.js`, so users on Node 20 never run the build, and
@@ -175,6 +239,7 @@ wrapper as well. Nothing else in the plugin depends on the model flag.
 
 | Plugin version | DSH range | Notes |
 | --- | --- | --- |
+| 2.2.1 | `>=0.2.2-rc.3 <0.5.0-0` | moved the range to the top-level `engines.dsh`, widened it for DSH 0.4; checked on DSH 0.4.0-rc.1 |
 | 2.2.0 | `>=0.2.2-rc.3 <0.4.0` | CVC route resolved by `baseURL` (`catalog.provider` is an optional hint), **Connect CheapVibeCode** onboarding block and `POST /cvc/onboard` |
 | 2.1.0 | `>=0.2.2-rc.3 <0.4.0` | domain failover with the `features.domainFallback` switch, `POST /cvc/endpoint`, and the experimental `globalThis.fetch` wrapper for model requests (`providers.modelFallback`) |
 | 2.0.7 | `>=0.2.2-rc.3 <0.4.0` | uses WebServer `auth: 'required'` and its `PeerScope`; retains `requestRejection`; checked on DSH 0.3.0-rc.1 |
@@ -186,6 +251,9 @@ wrapper as well. Nothing else in the plugin depends on the model flag.
 The private `cvc-model-coeff-plugin` 1.0.0 and `cvc-balance-plugin` 1.1.0 were
 built for the 0.1.x line; their functions are ported here and the repositories are
 archived.
+
+Before 2.2.1 the range was declared under `dsh.engines.dsh`, which DSH ignores;
+the older rows list what those releases declared.
 
 ---
 
@@ -199,18 +267,21 @@ archived.
 
 | Что | Диапазон |
 | --- | --- |
-| DSH | `>=0.2.2-rc.3 <0.4.0` |
+| DSH | `>=0.2.2-rc.3 <0.5.0-0` |
 | Node.js, работа плагина | `>=20` |
 | Node.js, сборка `client.js` | `>=22.18` (`tsdown`) |
 
-Линия разработки, на которой шло слияние и живые проверки, — DSH `0.2.2-rc.5`:
-`@deepseek-ai/schemastery` 3.19.0 разрешается из каталога установки, а правка
-volatile-поля приходит событием `loader/volatile-update` без повторного `apply`.
-Это покрывает механику, от которой плагин зависит. Версии 2.0.5 и 2.0.7
-дополнительно проверяют браузерную точку входа и HTTP-авторизацию на хосте на DSH
-`0.3.0-rc.1`; поддерживаемый диапазон не изменился. Все остальные слоты и сервисы
-из этого документа проверены наборами тестов на подделках с описанными здесь
-формами, а не на втором релизе DSH.
+Линия разработки, на которой шло слияние и исходные живые проверки, — DSH
+`0.2.2-rc.5`: `@deepseek-ai/schemastery` 3.19.0 разрешается из каталога
+установки, а правка volatile-поля приходит событием `loader/volatile-update` без
+повторного `apply`. Это покрывает механику, от которой плагин зависит. Версии
+2.0.5 и 2.0.7 дополнительно проверяют браузерную точку входа и HTTP-авторизацию
+на хосте на DSH `0.3.0-rc.1`. Версия 2.2.1 проверена на DSH `0.4.0-rc.1`:
+upgrade-guide с `0.3.0-rc.2` по `0.4.0-alpha.3`, исходники установленной версии,
+настоящая `evaluatePluginCompatibility`, живой инструмент Host, клиентские
+регистрации и standalone smoke на установленном `WebServer`. Все остальные слоты
+и сервисы из этого документа проверены наборами тестов на подделках с описанными
+здесь формами, а не на втором релизе DSH.
 
 Браузерная точка входа принимает `apply(ctx, config)`. DSH 0.2.2 передаёт туда
 обычную конфигурацию плагина. DSH `0.3.0-rc.1` передаёт Proxy синхронизируемой
@@ -229,11 +300,70 @@ admission для маршрута с `auth: 'required'` и передаёт по
 `401`. Если нет ни одного совместимого контракта авторизации, префикс `/cvc`
 намеренно не регистрируется, а инструменты Host остаются доступными.
 
-Диапазон DSH объявлен в `dsh.engines.dsh` файла `package.json`. Текущий DSH
-проверяет это поле при установке и активации бандла; если оно задано,
-peer-зависимости на пакеты DSH его не переопределяют. Суффикс prerelease в
-нижней границе нужно сохранять точно: диапазон для финального релиза не обязан
-принимать его RC.
+Диапазон DSH объявлен в верхнеуровневом `engines.dsh` файла `package.json`, рядом
+с `engines.node`. DSH 0.2–0.4 читает это поле при установке и активации бандла;
+если оно задано, peer-зависимости на пакеты DSH его не переопределяют. Суффикс
+prerelease в нижней границе нужно сохранять точно: диапазон для финального
+релиза не обязан принимать его RC. DSH проверяет диапазон через
+`semver.satisfies(..., { includePrerelease: true })`: прежний `<0.4.0` тоже
+принимал `0.4.0-rc.1`, а вот финальный `0.4.0` был бы отклонён. До 2.2.1
+диапазон лежал в `dsh.engines.dsh`, которое DSH игнорирует; 2.2.1 перенёс его в
+верхнеуровневое поле.
+
+### DSH 0.4.0-rc.1
+
+Upgrade-guide с `0.3.0-rc.2` по `0.4.0-alpha.3` прочитаны против поверхностей
+плагина. Применимые пункты и результат:
+
+| Пункт guide | Результат |
+| --- | --- |
+| `cordis-event-options` (0.4.0-alpha.1) | правка не нужна: у `ctx.on('loader/volatile-update', ...)` плагина нет третьего аргумента |
+| `cordis-associate-colon` (0.4.0-alpha.1) | правка не нужна: плагин инжектит обычные ключи сервисов (`webServer`, `connection`, `settings`, `configEditor`, `tools`, `credentials`, `agentDefaultModel`) |
+| `compaction-pressure-trigger` (0.4.0-alpha.1) | правок кода нет; см. примечание ниже |
+| `pi-ai-1-11-model-catalog` (0.4.0-alpha.1) | не применимо: плагин пишет собственный список `models` в маршрут CVC, встроенный каталог pi-ai не используется |
+| `cordis-std-timer` (0.4.0-alpha.2) | правка не нужна: плагин использует глобальные таймеры и не инжектит `timer` |
+| `llm-type-map-declarations` (0.4.0-alpha.3) | не применимо: плагин не объявляет записи LLM-карт |
+| `compaction-basic-retain-keys` (0.3.0-rc.4) | правок кода нет: плагин не настраивает `compaction-basic`; поэтому бюджет 78 020 точен только для 0.2.2–0.3.0-rc.3 с политикой по умолчанию (`retainTail` по умолчанию `false` с 0.3.0-rc.4) |
+| `compaction-summary-output-room` (0.3.0-rc.4) | правок кода нет: плагин не настраивает `compaction-basic`; проверка относится к политике сжатия, а не к `maxTokens` модели |
+| `credentials-required-at-startup` (0.3.0-rc.4) | не применимо: строка `credentials` принадлежит DSH; плагин инжектит сервис, но не создаёт и не удаляет строку |
+| `tool-registry-selector` (0.3.0-rc.4) | не применимо: плагин вызывает `ctx.tools.register` и не собирает реестр инструментов пресета или профиля |
+| `pi-ai-1-10-model-catalog` (0.3.0-rc.2) | не применимо: встроенный каталог pi-ai; маршрут CVC использует собственный список `models` |
+| `transcript-width-variables` (0.4.0-alpha.2) | не применимо: плагин рисует в настройках и сайдбаре, а не в ленте чата |
+
+Остальные guide этих каталогов касаются жизненного цикла агента, сессий, рабочих
+пространств, Forge, Computer Use, ленты чата, командного режима, расписаний и
+PTC-рантайма; плагин эти поверхности не использует.
+
+Проверено в исходниках установленной `0.4.0-rc.1`: `WebRoute` по-прежнему
+принимает `auth: 'required'` и передаёт обработчику `PeerScope` с теми же
+членами (`id`, `ctx`, `principal`, `signal`, `interactions`, `dispose`);
+`configEditor.edit/insert`, `credentials.resolve/describe/set`,
+`agentDefaultModel.saveSelection`, `tools.register`,
+`settings.configure({ auto: false })` и `loader/volatile-update` сохранили
+сигнатуры; слоты `settings.section`, `settings.section.icon`,
+`plugins.bundle.config` и `sidebar.footer.action` существуют; `ModelSelect.tsx`
+по-прежнему пишет `data-provider-id` и `data-model-id`; используемые переменные
+`--dsw-alias-*`, включая `--dsw-alias-bg-layer-3`, по-прежнему определены.
+`llm-pi-ai` по-прежнему принимает поля моделей, которые пишет плагин (`name`,
+`contextWindow`, `maxTokens`, `input`, `reasoningEfforts`, `compat`), и те же
+уровни мышления (`off/minimal/low/medium/high/xhigh/max`).
+
+Standalone smoke на установленном `WebServer` `0.4.0-rc.1` и роутере плагина
+прошёл: валидный `PeerScope` вернул `200`, отсутствующая cookie — `401`,
+межсайтовый запрос — `403`, allow без Peer — `503`, aborted Peer — `401`,
+некорректный Peer — `503`, повторных вызовов `admit()` из плагина — ноль.
+
+DSH 0.4 изменил `compaction-basic`: порог давления теперь
+`floor(min(W × thresholdRatio, W − headroomTokens))` (по умолчанию `0.9` и
+`32768`) и больше не вычитает лимит вывода запроса `O`; запрос суммаризации
+должен оставлять `minSummaryTokens` вывода, а окно не больше `O` — ошибка только
+при `retainTail: true` с `retainRatio`. Плагин сохраняет `capMaxTokens` (четверть
+окна) как консервативный лимит вывода и для ранних поддерживаемых линий: правило
+бюджета 78 020 было точным для DSH 0.2.2–0.3.0-rc.3 с политикой по умолчанию, а
+DSH 0.3.0-rc.4 уже сменил форму хвоста по умолчанию на `retainTail: false`. На
+0.4 он не нужен для обхода `MODEL_SWITCH_COMPACTION_FAILED`.
+`keepOrCapInheritedMaxTokens` по-прежнему урезает унаследованное ручное значение
+при `W − O < 78 020`; его предупреждение называет `DSH 0.2.2–0.3.0-rc.3`.
 
 Node 22.18 нужен только для пересборки браузерной половины. Опубликованный
 пакет содержит собранный `client.js`, поэтому пользователь на Node 20 сборку не
@@ -369,6 +499,7 @@ DSH 0.3 и pi-ai:
 
 | Версия плагина | Диапазон DSH | Примечания |
 | --- | --- | --- |
+| 2.2.1 | `>=0.2.2-rc.3 <0.5.0-0` | диапазон перенесён в верхнеуровневый `engines.dsh`, расширен под DSH 0.4; проверен на DSH 0.4.0-rc.1 |
 | 2.2.0 | `>=0.2.2-rc.3 <0.4.0` | маршрут CVC разрешается по `baseURL` (`catalog.provider` — необязательная подсказка), блок онбординга **Подключить CheapVibeCode** и `POST /cvc/onboard` |
 | 2.1.0 | `>=0.2.2-rc.3 <0.4.0` | обход доменов с переключателем `features.domainFallback`, `POST /cvc/endpoint` и экспериментальная обёртка `globalThis.fetch` для запросов к модели (`providers.modelFallback`) |
 | 2.0.7 | `>=0.2.2-rc.3 <0.4.0` | использует `auth: 'required'` и `PeerScope` от WebServer, сохраняет `requestRejection`; проверен на DSH 0.3.0-rc.1 |
@@ -380,3 +511,6 @@ DSH 0.3 и pi-ai:
 Приватные `cvc-model-coeff-plugin` 1.0.0 и `cvc-balance-plugin` 1.1.0 были
 собраны под линию 0.1.x; их функции перенесены сюда, а репозитории
 заархивированы.
+
+До 2.2.1 диапазон объявлялся в `dsh.engines.dsh`, которое DSH игнорирует; в
+старых строках указано, что объявляли те выпуски.

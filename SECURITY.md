@@ -4,7 +4,7 @@
 
 | Version | DSH | Support |
 | --- | --- | --- |
-| 2.x | `>=0.2.2-rc.3 <0.4.0` | security fixes |
+| 2.x | `>=0.2.2-rc.3 <0.5.0-0` | security fixes |
 | 1.x | `>=0.2.2-rc.3 <0.4.0` | no longer maintained; update to 2.x |
 
 ## Reporting a vulnerability
@@ -193,7 +193,7 @@ protection, pinned actions, and provenance on npm releases.
 
 | Версия | DSH | Поддержка |
 | --- | --- | --- |
-| 2.x | `>=0.2.2-rc.3 <0.4.0` | исправления безопасности |
+| 2.x | `>=0.2.2-rc.3 <0.5.0-0` | исправления безопасности |
 | 1.x | `>=0.2.2-rc.3 <0.4.0` | не поддерживается; обновитесь до 2.x |
 
 ## Как сообщить об уязвимости
