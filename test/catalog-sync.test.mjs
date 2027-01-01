@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { register, tool, TOOL_NAME } from '../lib/catalog-sync.js'
+import { register, renderValue, tool, TOOL_NAME } from '../lib/catalog-sync.js'
 import { CATALOG, makeEditor, makeHarness, makeHmr, makeStore, model } from './helpers/catalog-sync.mjs'
 
 /**
@@ -624,58 +624,24 @@ test('имя инструмента — cvc_catalog', () => {
   assert.equal(CATALOG.length, 2)
 })
 
-// ------------------------------------------------- отчёт об обходе доменов
+// ------------------------ отсутствие обхода доменов и зеркал установщика
 
-/** Отчёт, который кладёт в `data.endpoint` кэш каркаса после фолбэка. */
-const FALLBACK_REPORT = {
-  configuredBaseURL: 'https://ru.cheapvibecode.ru/v1',
-  usedBaseURL: 'https://cheapvibecode.ru/v1',
-  usedDomain: 'cheapvibecode.ru',
-  fallback: true,
-  attempts: [
-    { baseURL: 'https://ru.cheapvibecode.ru/v1', domain: 'ru.cheapvibecode.ru', ok: false, code: 'timeout' },
-    { baseURL: 'https://cheapvibecode.ru/v1', domain: 'cheapvibecode.ru', ok: true },
-  ],
-}
-
-test('прогон отдаёт домен, число попыток и признак фолбэка', async () => {
+test('прогон не несёт полей обхода доменов', async () => {
   const harness = makeHarness({
     editor: makeEditor({ models: [model('old')], allowlist: [] }),
-    endpoint: FALLBACK_REPORT,
   })
   mount(harness)
   const { value } = await run(harness, { action: 'plan' })
   assert.equal(value.ok, true, value.error)
-  assert.equal(value.endpointDomain, 'cheapvibecode.ru')
-  assert.equal(value.endpointAttempts, 2)
-  assert.equal(value.endpointFallback, true)
+  for (const removed of ['endpointDomain', 'endpointAttempts', 'endpointFallback']) {
+    assert.equal(removed in value, false)
+  }
 })
 
-test('обычный прогон без фолбэка: домен первый, попытка одна', async () => {
-  const harness = makeHarness({
-    editor: makeEditor({ models: [model('old')], allowlist: [] }),
-    endpoint: { ...FALLBACK_REPORT, usedBaseURL: 'https://ru.cheapvibecode.ru/v1', usedDomain: 'ru.cheapvibecode.ru', fallback: false, attempts: [FALLBACK_REPORT.attempts[1]] },
-  })
-  mount(harness)
-  const { value } = await run(harness, { action: 'plan' })
-  assert.equal(value.endpointDomain, 'ru.cheapvibecode.ru')
-  assert.equal(value.endpointAttempts, 1)
-  assert.equal(value.endpointFallback, false)
-})
-
-test('без отчёта в кэше поля пустые, а не выдуманные', async () => {
-  const harness = makeHarness({ editor: makeEditor({ models: [model('old')], allowlist: [] }) })
-  mount(harness)
-  const { value } = await run(harness, { action: 'plan' })
-  assert.equal(value.endpointDomain, '')
-  assert.equal(value.endpointAttempts, 0)
-  assert.equal(value.endpointFallback, false)
-})
-
-test('отчёт сохраняется и при падении чтения каталога', async () => {
+test('ошибка чтения каталога не добавляет полей домена в прогон', async () => {
   const failure = Object.assign(new Error('catalog read failed'), {
     code: 'timeout',
-    endpointReport: { ...FALLBACK_REPORT, usedBaseURL: null, usedDomain: '', fallback: false },
+    endpointReport: { usedDomain: 'cheapvibecode.ru', fallback: true, attempts: [] },
   })
   const harness = makeHarness({
     editor: makeEditor({ models: [model('old')], allowlist: [] }),
@@ -684,72 +650,45 @@ test('отчёт сохраняется и при падении чтения к
   mount(harness)
   const { value } = await run(harness, { action: 'plan' })
   assert.equal(value.ok, false)
-  assert.equal(value.endpointDomain, '', 'ответившего домена нет')
-  assert.equal(value.endpointAttempts, 2, 'число попыток видно и при неудаче')
-  assert.equal(value.endpointFallback, false)
+  for (const removed of ['endpointDomain', 'endpointAttempts', 'endpointFallback']) {
+    assert.equal(removed in value, false,
+      'старое свойство endpointReport на ошибке больше не переносится в ответ')
+  }
 })
 
-test('status без прогона отдаёт пустые поля домена', async () => {
+test('status без прогона не содержит полей домена', async () => {
   const harness = makeHarness({ editor: makeEditor({ models: [model('old')] }) })
   const spec = tool(harness.deps)
   const value = await spec.execute({ action: 'status' }, { signal: new AbortController().signal })
-  assert.equal(value.endpointDomain, '')
-  assert.equal(value.endpointAttempts, 0)
-  assert.equal(value.endpointFallback, false)
+  for (const removed of ['endpointDomain', 'endpointAttempts', 'endpointFallback']) {
+    assert.equal(removed in value, false)
+  }
 })
 
-// -------------------------------------------------- зеркала адресов установщика
+test('renderValue не выводит endpoint и fallback', () => {
+  const text = renderValue({
+    action: 'plan', provider: 'cheapvibecode', catalogModels: 2, currentModels: 2, nextModels: 2,
+    levelsSource: 'https://ru.cheapvibecode.ru/idhw', applied: false, added: [], removed: [], changed: [],
+    warnings: [], allowlist: { pruned: [], added: [], skipped: true, changed: false }, error: '',
+  })
+  assert.doesNotMatch(text, /endpoint|fallback/i)
+})
 
-test('уровни читаются с зеркалами установщика на всех доменах', async () => {
+test('уровни читаются строго из catalog.installerUrls, без зеркалирования на домены маршрута', async () => {
   const harness = makeHarness({
     editor: makeEditor({ models: [model('old')], allowlist: [] }),
     config: {
       catalog: { autoSync: false, installerUrls: ['https://ru.cheapvibecode.ru/idhw', 'https://ru.cheapvibecode.ru/idhl'] },
-      providers: { endpoints: ['https://ru.cheapvibecode.ru/v1', 'https://cheapvibecode.ru/v1'], retries: 3 },
+      providers: { retries: 3 },
     },
   })
-  mount(harness)
-  const { value } = await run(harness, { action: 'plan' })
-  assert.equal(value.ok, true, value.error)
-  assert.deepEqual(harness.calls.levelsUrls, [
-    'https://ru.cheapvibecode.ru/idhw',
-    'https://ru.cheapvibecode.ru/idhl',
-    'https://cheapvibecode.ru/idhw',
-    'https://cheapvibecode.ru/idhl',
-  ], 'сначала все пути на домене маршрута, затем на запасном')
-  assert.deepEqual(harness.calls.levelsRetries, [3], 'общий retries передан в чтение уровней')
-})
-
-test('после переключения маршрута зеркала установщика начинаются с нового домена', async () => {
-  const harness = makeHarness({
-    editor: makeEditor({ models: [model('old')], allowlist: [] }),
-    config: {
-      catalog: { autoSync: false, installerUrls: ['https://ru.cheapvibecode.ru/idhw', 'https://ru.cheapvibecode.ru/idhl'] },
-      providers: { endpoints: ['https://ru.cheapvibecode.ru/v1', 'https://cheapvibecode.ru/v1'], retries: 1 },
-    },
-  })
-  // Кнопка переключения уже записала в маршрут домен без ru.
   harness.modelEntry.options.config.providers.cheapvibecode.baseURL = 'https://cheapvibecode.ru/v1'
   mount(harness)
   const { value } = await run(harness, { action: 'plan' })
   assert.equal(value.ok, true, value.error)
   assert.deepEqual(harness.calls.levelsUrls, [
-    'https://cheapvibecode.ru/idhw',
-    'https://cheapvibecode.ru/idhl',
     'https://ru.cheapvibecode.ru/idhw',
     'https://ru.cheapvibecode.ru/idhl',
-  ], 'живой домен маршрута пробуется первым, а не ru из installerUrls')
-})
-
-test('без endpoints зеркала не добавляются', async () => {
-  const harness = makeHarness({
-    editor: makeEditor({ models: [model('old')], allowlist: [] }),
-    config: {
-      catalog: { autoSync: false, installerUrls: ['https://ru.cheapvibecode.ru/idhw'] },
-      providers: { endpoints: ['https://ru.cheapvibecode.ru/v1'] },
-    },
-  })
-  mount(harness)
-  await run(harness, { action: 'plan' })
-  assert.deepEqual(harness.calls.levelsUrls, ['https://ru.cheapvibecode.ru/idhw'])
+  ], 'ровно адреса из catalog.installerUrls, без подмешивания origin маршрута')
+  assert.deepEqual(harness.calls.levelsRetries, [3], 'общий retries передан в чтение уровней')
 })

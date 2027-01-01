@@ -315,17 +315,22 @@ test('volatile-update выключает и включает каталог', as
   assert.equal(on.json.action, 'plan')
 })
 
-test('volatile-update domainFallback не даёт warning и оставляет три функции смонтированными', async () => {
-  const { harness, webServer, config } = boot()
+test('устаревшие ключи фолбэка в конфиге игнорируются и не трогают globalThis.fetch', async () => {
+  const bootFetch = globalThis.fetch
+  const { harness, webServer } = boot({
+    raw: {
+      features: { domainFallback: true },
+      providers: { modelFallback: true, endpoints: ['https://cheapvibecode.ru/v1'] },
+    },
+  })
   const warnings = []
   harness.ctx.logger = { warn: (line) => warnings.push(line) }
   const before = (await webServer.call({ path: '/state' })).json
-  assert.equal(before.features.domainFallback, true)
-
-  writeVolatile(config.features.domainFallback, false)
-  harness.emit('loader/volatile-update', [['features', 'domainFallback']])
-  const off = (await webServer.call({ path: '/state' })).json
-  assert.equal(off.features.domainFallback, false)
+  assert.deepEqual(Object.keys(before.features).sort(), ['balance', 'catalogSync', 'coefficients'])
+  assert.equal('domainFallback' in before.config.features, false)
+  assert.equal('endpoints' in before.config.providers, false)
+  assert.equal('modelFallback' in before.config.providers, false)
+  assert.equal(globalThis.fetch, bootFetch, 'обёртка globalThis.fetch не устанавливается')
   assert.deepEqual(warnings.filter((line) => line.includes('has no module')), [])
   assert.equal((await webServer.call({ path: '/coefficients' })).status, 200)
   assert.equal((await webServer.call({ path: '/balance' })).status, 200)
@@ -333,14 +338,8 @@ test('volatile-update domainFallback не даёт warning и оставляет
     method: 'POST', path: '/run', headers: { 'content-type': 'application/json' }, body: {},
   })
   assert.equal(run.status, 409, 'каталог остаётся смонтирован, просто нет строки провайдера')
-
-  writeVolatile(config.features.domainFallback, true)
-  harness.emit('loader/volatile-update', [['features', 'domainFallback']])
-  const on = (await webServer.call({ path: '/state' })).json
-  assert.equal(on.features.domainFallback, true)
-  assert.deepEqual(warnings.filter((line) => line.includes('has no module')), [])
-  assert.equal((await webServer.call({ path: '/balance' })).status, 200)
   harness.dispose()
+  assert.equal(globalThis.fetch, bootFetch, 'и после остановки плагина fetch не тронут')
 })
 
 test('volatile-update с изменением обычных настроек перемонтирует включённую функцию', async () => {

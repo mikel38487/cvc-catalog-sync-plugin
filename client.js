@@ -98,10 +98,6 @@ window.__ModuleLoader__.load({
     .cvc2-page .cvc2-ok { color: var(--dsw-alias-state-success-primary); }
     .cvc2-page .cvc2-muted { color: var(--dsw-alias-label-secondary); }
     .cvc2-page .cvc2-features-note { margin: 2px 0 8px; color: var(--dsw-alias-label-secondary); font-size: 12px; }
-    .cvc2-page .cvc2-endpoints { margin: 8px 0 4px; }
-    .cvc2-page .cvc2-endpoint { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 12px; }
-    .cvc2-page .cvc2-endpoint[data-active="true"] { background: var(--dsw-alias-button-primary-fill); border-color: var(--dsw-alias-button-primary-fill); color: var(--dsw-alias-label-primary-inverted); opacity: 1; }
-    .cvc2-page .cvc2-endpoint[data-active="true"] .cvc2-muted { color: var(--dsw-alias-label-primary-inverted); opacity: .8; }
     @media (max-width: 560px) { .cvc2-page .cvc2-field { grid-template-columns: 1fr; } }
 
     .cvc2-badge {
@@ -134,7 +130,6 @@ window.__ModuleLoader__.load({
     .cvc2-bal-card { border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; padding: 8px; margin-bottom: 8px; }
     .cvc2-bal-row { display: flex; justify-content: space-between; gap: 8px; padding: 2px 0; }
     .cvc2-bal-big { font-size: 19px; font-weight: 650; }
-    .cvc2-bal-domain { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 11px; text-align: right; }
     .cvc2-bal-bad { color: var(--dsw-alias-state-error-primary); }
     .cvc2-bal-msg { padding: 6px 8px; border-radius: 6px; background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--dsw-alias-border-l1); margin-top: 6px; }
     .cvc2-bal-refresh, .cvc2-bal-reset { background: transparent; border: 1px solid var(--dsw-alias-border-l1); border-radius: 5px; color: inherit; cursor: pointer; font: inherit; padding: 3px 8px; }
@@ -179,19 +174,16 @@ window.__ModuleLoader__.load({
     		onboardingDone: "CheapVibeCode connected",
     		onboardingError: "Connection failed",
     		groupFeatures: "Features",
-    		featuresNote: "A disabled feature does not act: its route answers 404, its timer stops and its interface element disappears; automatic domain fallback stops using other domains. The page itself always stays, because it is the switch.",
+    		featuresNote: "A disabled feature does not act: its route answers 404, its timer stops and its interface element disappears. The page itself always stays, because it is the switch.",
     		featureCatalogSync: "Catalog sync",
     		featureCatalogSyncHint: "Fetch the catalog at startup and on the interval, write only on a real difference.",
     		featureCoefficients: "Model coefficients",
     		featureCoefficientsHint: "Badge ×N next to the model name in the model picker.",
     		featureBalance: "Balance",
     		featureBalanceHint: "Sidebar button with the remaining balance and the spend since the previous reading.",
-    		featureDomainFallback: "Automatic domain fallback",
-    		featureDomainFallbackHint: "Failed requests are retried on the next domain from providers.endpoints. When off, plugin requests and the model wrapper use only the current baseURL of the route; providers.retries still counts attempts to that address.",
     		groupCatalog: "Catalog",
     		groupCoefficients: "Coefficients",
     		groupBalance: "Balance",
-    		groupDomains: "Domains and fallback",
     		groupAdvanced: "Advanced",
     		provider: "Provider route (optional)",
     		providerHint: "Route key inside llm-pi-ai.providers whose models are written. Leave empty to find the route by baseURL (providers.match); a missing route with this name also falls back to baseURL.",
@@ -217,12 +209,8 @@ window.__ModuleLoader__.load({
     		matchHint: "One host per line; a route whose baseURL host name matches one of them is this provider.",
     		apiKeyEnv: "Fallback credential name",
     		apiKeyEnvHint: "Used when the route has no credential of its own; the key itself never enters this page.",
-    		endpoints: "CheapVibeCode domains",
-    		endpointsHint: "One base URL per line, in failover order. With automatic fallback on, the route baseURL is tried first, then these; the switcher below writes one of them into the route.",
     		retries: "Extra attempts",
-    		retriesHint: "Additional attempts after the first one (0 to 10), so up to 1 + N requests are made across the domains. Only network failures, timeouts and HTTP 502/503/504/520-530 are retried. With automatic fallback off, attempts stay on the current domain.",
-    		modelFallback: "Intercept model network errors (experimental)",
-    		modelFallbackHint: "Experimental: wraps the global fetch and retries a model request on the next domain when the connection itself fails. Does not touch 4xx/5xx responses, does not replace the built-in DSH retry, and never changes the saved baseURL. Available only while automatic domain fallback is on.",
+    		retriesHint: "Additional attempts after the first one (0 to 10) to the same baseURL of the route (up to 1 + N requests to one address, never another domain). Only network failures, timeouts and HTTP 502/503/504/520-530 are retried.",
     		timeoutMs: "Request timeout, ms",
     		timeoutMsHint: "Timeout for one catalog, installer or balance request.",
     		levelsCacheMinutes: "Levels cache, minutes",
@@ -267,21 +255,6 @@ window.__ModuleLoader__.load({
     		legacyHint: "The stored configuration uses the 1.x shape. Press Save once to move it into the grouped shape.",
     		dirty: "Unsaved changes",
     		checkUsesSaved: "Check and apply use the saved settings.",
-    		endpointTitle: "CheapVibeCode domain",
-    		endpointNote: "One click writes the domain into the provider route of the profile patch. Automatic fallback tries the other domains from Domains and fallback when this one fails; turn off the Automatic domain fallback switch to keep requests on the current domain.",
-    		endpointCurrent: "current",
-    		endpointSwitched: "Endpoint switched.",
-    		endpointUnknown: "route unavailable",
-    		endpointNone: "No domain list is configured.",
-    		endpointRoute: "Route",
-    		errEndpoint: "Could not switch the endpoint",
-    		lastRequests: "Last requests",
-    		lastModels: "Catalog and models",
-    		lastBalance: "Balance",
-    		lastModelRequest: "Model request",
-    		noData: "no data yet",
-    		fallbackLabel: "fallback",
-    		attemptsLabel: "attempts",
     		loading: "Loading…",
     		errLoad: "Could not read settings",
     		errSave: "Could not save settings",
@@ -308,11 +281,6 @@ window.__ModuleLoader__.load({
     		balanceKeyMissing: "key not found",
     		balanceError: "Balance error",
     		balanceStale: "Showing the previous reading",
-    		balanceDomain: "Answered by",
-    		balanceAttempts: "attempts",
-    		balanceFallback: "fallback",
-    		balanceTried: "Domains tried",
-    		balanceCatalogDomain: "Catalog domain",
     		balanceDragHint: "Drag the panel to move it",
     		balanceRelease: "Release to pin the panel"
     	},
@@ -341,19 +309,16 @@ window.__ModuleLoader__.load({
     		onboardingDone: "CheapVibeCode подключён",
     		onboardingError: "Не удалось подключить",
     		groupFeatures: "Функции",
-    		featuresNote: "Выключенная функция не действует: её маршрут отвечает 404, таймер не создаётся, элемент интерфейса исчезает; автоматический фолбэк перестаёт пробовать другие домены. Сама страница остаётся всегда — это и есть переключатель.",
+    		featuresNote: "Выключенная функция не действует: её маршрут отвечает 404, таймер не создаётся, элемент интерфейса исчезает. Сама страница остаётся всегда — это и есть переключатель.",
     		featureCatalogSync: "Синхронизация каталога",
     		featureCatalogSyncHint: "Забирать каталог при старте и по интервалу; писать только при реальной разнице.",
     		featureCoefficients: "Коэффициенты моделей",
     		featureCoefficientsHint: "Бейдж ×N рядом с именем модели в выборе модели.",
     		featureBalance: "Баланс",
     		featureBalanceHint: "Кнопка в сайдбаре с остатком и расходом с прошлого замера.",
-    		featureDomainFallback: "Автоматический фолбэк доменов",
-    		featureDomainFallbackHint: "Повторять неудачный запрос на следующем домене из providers.endpoints. Если выключено, запросы плагина и обёртка модели идут только на текущий baseURL маршрута; providers.retries по-прежнему считает попытки к этому адресу.",
     		groupCatalog: "Каталог",
     		groupCoefficients: "Коэффициенты",
     		groupBalance: "Баланс",
-    		groupDomains: "Домены и фолбэк",
     		groupAdvanced: "Дополнительно",
     		provider: "Маршрут провайдера (необязательно)",
     		providerHint: "Ключ маршрута в llm-pi-ai.providers, чьи models записываются. Оставьте пустым, чтобы найти маршрут по baseURL (providers.match); если маршрута с таким именем нет, поиск тоже идёт по baseURL.",
@@ -379,12 +344,8 @@ window.__ModuleLoader__.load({
     		matchHint: "По одному хосту на строку; маршрут, hostname из baseURL которого совпадает с одним из них, считается этим провайдером.",
     		apiKeyEnv: "Запасное имя ключа",
     		apiKeyEnvHint: "Используется, если у маршрута нет своего ключа; сам ключ на страницу не попадает.",
-    		endpoints: "Домены CheapVibeCode",
-    		endpointsHint: "По одному базовому адресу на строку, в порядке обхода. При включённом автоматическом фолбэке сначала пробуется baseURL маршрута, затем эти; переключатель ниже записывает один из них в маршрут.",
     		retries: "Дополнительные попытки",
-    		retriesHint: "Сколько раз повторить запрос после первой попытки (0…10), то есть всего до 1 + N обращений по доменам. Повторяются только сетевые сбои, таймауты и HTTP 502/503/504/520-530. При выключенном автоматическом фолбэке попытки остаются на текущем домене.",
-    		modelFallback: "Перехватывать сетевые ошибки модели (экспериментально)",
-    		modelFallbackHint: "Экспериментально: подменяет глобальный fetch и повторяет запрос к модели на следующем домене, если не удалось само подключение. Не трогает ответы 4xx/5xx, не заменяет штатный ретрай DSH и не меняет сохранённый baseURL. Работает только при включённом автоматическом фолбэке доменов.",
+    		retriesHint: "Сколько раз повторить запрос после первой попытки (0…10) на тот же baseURL маршрута (до 1 + N обращений к одному адресу, без смены домена). Повторяются только сетевые сбои, таймауты и HTTP 502/503/504/520-530.",
     		timeoutMs: "Таймаут запроса, мс",
     		timeoutMsHint: "Таймаут одного запроса каталога, установщика или баланса.",
     		levelsCacheMinutes: "Кэш уровней, минут",
@@ -429,21 +390,6 @@ window.__ModuleLoader__.load({
     		legacyHint: "Сохранённый конфиг в форме 1.x. Нажмите «Сохранить» один раз, чтобы перейти на группированный вид.",
     		dirty: "Есть несохранённые изменения",
     		checkUsesSaved: "Проверка и применение используют сохранённые настройки.",
-    		endpointTitle: "Домен CheapVibeCode",
-    		endpointNote: "Один клик записывает домен в маршрут провайдера в профильном патче. Автоматический фолбэк пробует другие домены из блока «Домены и фолбэк», если этот не ответил; выключите переключатель «Автоматический фолбэк доменов», чтобы запросы шли только на текущий домен.",
-    		endpointCurrent: "текущий",
-    		endpointSwitched: "Домен переключён.",
-    		endpointUnknown: "маршрут недоступен",
-    		endpointNone: "Список доменов не настроен.",
-    		endpointRoute: "Маршрут",
-    		errEndpoint: "Не удалось переключить домен",
-    		lastRequests: "Последние запросы",
-    		lastModels: "Каталог и модели",
-    		lastBalance: "Баланс",
-    		lastModelRequest: "Запрос к модели",
-    		noData: "нет данных",
-    		fallbackLabel: "фолбэк",
-    		attemptsLabel: "попыток",
     		loading: "Загружаю…",
     		errLoad: "Не удалось прочитать настройки",
     		errSave: "Не удалось сохранить настройки",
@@ -470,11 +416,6 @@ window.__ModuleLoader__.load({
     		balanceKeyMissing: "ключ не найден",
     		balanceError: "Ошибка баланса",
     		balanceStale: "Показан прошлый замер",
-    		balanceDomain: "Ответил домен",
-    		balanceAttempts: "попыток",
-    		balanceFallback: "фолбэк",
-    		balanceTried: "Пробовались домены",
-    		balanceCatalogDomain: "Домен каталога",
     		balanceDragHint: "Панель можно перетащить",
     		balanceRelease: "Отпустите, чтобы закрепить"
     	}
@@ -497,8 +438,7 @@ window.__ModuleLoader__.load({
     const FEATURE_KEYS = Object.freeze([
     	"catalogSync",
     	"coefficients",
-    	"balance",
-    	"domainFallback"
+    	"balance"
     ]);
     /**
     * Переключатели функций в порядке показа.
@@ -520,11 +460,6 @@ window.__ModuleLoader__.load({
     		key: "balance",
     		labelKey: "featureBalance",
     		hintKey: "featureBalanceHint"
-    	},
-    	{
-    		key: "domainFallback",
-    		labelKey: "featureDomainFallback",
-    		hintKey: "featureDomainFallbackHint"
     	}
     ]);
     /**
@@ -532,8 +467,8 @@ window.__ModuleLoader__.load({
     *
     * `id` группы — это и ключ группы конфига, в которой живут её поля:
     * `draftToConfig` создаёт по нему объект, поэтому отдельный id добавил бы в
-    * тело запроса пустой ключ, которого нет в схеме. Блок «Домены и фолбэк»
-    * целиком лежит в `providers`, хотя показывается отдельной группой.
+    * тело запроса пустой ключ, которого нет в схеме (кроме служебной группы
+    * `advanced`, чьи поля разложены по реальным группам через `path`).
     */
     const GROUPS = Object.freeze([
     	{
@@ -547,10 +482,6 @@ window.__ModuleLoader__.load({
     	{
     		id: "balance",
     		titleKey: "groupBalance"
-    	},
-    	{
-    		id: "providers",
-    		titleKey: "groupDomains"
     	},
     	{
     		id: "advanced",
@@ -688,36 +619,6 @@ window.__ModuleLoader__.load({
     		hintKey: "showDeltaHint"
     	},
     	{
-    		id: "endpoints",
-    		group: "providers",
-    		path: ["providers", "endpoints"],
-    		legacy: null,
-    		kind: "list",
-    		labelKey: "endpoints",
-    		hintKey: "endpointsHint"
-    	},
-    	{
-    		id: "retries",
-    		group: "providers",
-    		path: ["providers", "retries"],
-    		legacy: null,
-    		kind: "number",
-    		min: 0,
-    		max: 10,
-    		step: 1,
-    		labelKey: "retries",
-    		hintKey: "retriesHint"
-    	},
-    	{
-    		id: "modelFallback",
-    		group: "providers",
-    		path: ["providers", "modelFallback"],
-    		legacy: null,
-    		kind: "switch",
-    		labelKey: "modelFallback",
-    		hintKey: "modelFallbackHint"
-    	},
-    	{
     		id: "entryId",
     		group: "advanced",
     		path: ["providers", "entryId"],
@@ -756,6 +657,18 @@ window.__ModuleLoader__.load({
     		hintKey: "timeoutMsHint"
     	},
     	{
+    		id: "retries",
+    		group: "advanced",
+    		path: ["providers", "retries"],
+    		legacy: null,
+    		kind: "number",
+    		min: 0,
+    		max: 10,
+    		step: 1,
+    		labelKey: "retries",
+    		hintKey: "retriesHint"
+    	},
+    	{
     		id: "levelsCacheMinutes",
     		group: "advanced",
     		path: ["catalog", "levelsCacheMinutes"],
@@ -782,17 +695,14 @@ window.__ModuleLoader__.load({
     	features: Object.freeze({
     		catalogSync: true,
     		coefficients: true,
-    		balance: true,
-    		domainFallback: true
+    		balance: true
     	}),
     	providers: Object.freeze({
     		match: Object.freeze(["cheapvibecode.ru"]),
     		entryId: "llm-pi-ai",
     		apiKeyEnv: "CVC_DEEPSEEK_API_KEY",
     		baseURL: "https://ru.cheapvibecode.ru/v1",
-    		endpoints: Object.freeze(["https://ru.cheapvibecode.ru/v1", "https://cheapvibecode.ru/v1"]),
     		retries: 5,
-    		modelFallback: true,
     		timeoutMs: 2e4
     	}),
     	catalog: Object.freeze({
@@ -1050,11 +960,11 @@ window.__ModuleLoader__.load({
     		}
     		if (field.kind === "list") {
     			const list = coerceValue(field, value);
-    			if ((field.id === "installerUrls" || field.id === "endpoints") && list.some((item) => !isHttpUrl(item))) errors.push({
+    			if (field.id === "installerUrls" && list.some((item) => !isHttpUrl(item))) errors.push({
     				field: field.id,
     				code: "errUrl"
     			});
-    			if ((field.id === "match" || field.id === "endpoints") && list.length === 0) errors.push({
+    			if (field.id === "match" && list.length === 0) errors.push({
     				field: field.id,
     				code: "errEmpty"
     			});
@@ -1077,12 +987,9 @@ window.__ModuleLoader__.load({
     * Источники — маршруты хост-половины под префиксом `/cvc`:
     *
     * - `GET /cvc/state` — `{version, features, config, configShape, status, lastRun,
-    *   patchPath, rowId, endpoint, lastBalance, lastModelRequest}`; единственный
-    *   источник начальной загрузки;
+    *   patchPath, rowId, onboarding}`; единственный источник начальной загрузки;
     * - `PUT /cvc/config` — `{config}`; ответ `{ok, config, features}` обновляет
     *   стор без дополнительного запроса;
-    * - `POST /cvc/endpoint` — `{baseURL}`; переключает домен маршрута CVC, ответ
-    *   той же формы плюс свежий блок `endpoint`.
     * - `POST /cvc/onboard` — `{apiKey?, provider?, baseURL?, defaultModel?,
     *   reasoningEffort?, setDefault?}`; подключает CVC к профилю, затем стор
     *   перечитывает `GET /cvc/state`, чтобы блок онбординга стал «подключено».
@@ -1108,27 +1015,7 @@ window.__ModuleLoader__.load({
     		lastRun: null,
     		patchPath: "",
     		rowId: "",
-    		endpoint: null,
-    		lastBalance: null,
-    		lastModelRequest: null,
     		onboarding: null
-    	};
-    }
-    /**
-    * Разобрать блок переключателя доменов из ответа хоста.
-    *
-    * @param {unknown} value - поле `endpoint`.
-    * @param {object | null} [previous] - прежнее значение.
-    * @returns {object | null} нормализованный блок или `null`.
-    */
-    function readEndpoint(value, previous = null) {
-    	if (value === null || typeof value !== "object" || Array.isArray(value)) return previous ?? null;
-    	const source = value;
-    	return {
-    		provider: typeof source.provider === "string" ? source.provider : "",
-    		currentBaseURL: typeof source.currentBaseURL === "string" ? source.currentBaseURL : "",
-    		endpoints: Array.isArray(source.endpoints) ? source.endpoints.filter((item) => typeof item === "string" && item.trim().length > 0) : [],
-    		retries: Number.isFinite(source.retries) ? source.retries : 0
     	};
     }
     /**
@@ -1151,41 +1038,6 @@ window.__ModuleLoader__.load({
     		keyWritable: source.keyWritable === true,
     		candidates: Array.isArray(source.candidates) ? source.candidates.filter((item) => typeof item === "string") : [],
     		hint: typeof source.hint === "string" ? source.hint : ""
-    	};
-    }
-    /** Объект ответа или прежнее значение: диагностика не обязана присутствовать. */
-    function objectOrNull(value, previous = null) {
-    	if (value !== null && typeof value === "object" && !Array.isArray(value)) return value;
-    	return previous ?? null;
-    }
-    /**
-    * Разобрать снимок баланса в форму блока «Последние запросы».
-    *
-    * Разбор нужен двум источникам сразу: полю `lastBalance` из `GET /cvc/state` и
-    * ответу `GET /cvc/balance` после ручного обновления. Строки приводятся к тому
-    * подмножеству, которое показывает страница, поэтому панель баланса и блок
-    * последних запросов не могут разойтись по составу полей, а служебные
-    * `baseURL` и `apiKeyEnv` в состояние страницы не попадают.
-    *
-    * @param {unknown} value - `{fetchedAt, providers}` или поле `lastBalance`.
-    * @param {object | null} [previous] - прежнее значение.
-    * @returns {object | null} снимок или `null`, если данных нет.
-    */
-    function readLastBalance(value, previous = null) {
-    	if (value === null || typeof value !== "object" || Array.isArray(value)) return previous ?? null;
-    	const source = value;
-    	const rows = Array.isArray(source.providers) ? source.providers : [];
-    	return {
-    		fetchedAt: typeof source.fetchedAt === "string" ? source.fetchedAt : "",
-    		providers: rows.map((row) => ({
-    			provider: typeof row?.provider === "string" ? row.provider : "",
-    			displayName: typeof row?.displayName === "string" ? row.displayName : "",
-    			usedDomain: typeof row?.usedDomain === "string" ? row.usedDomain : "",
-    			fallback: row?.fallback === true,
-    			attempts: Number.isInteger(row?.attempts) ? row.attempts : 0,
-    			balanceUnits: typeof row?.balanceUnits === "number" && Number.isFinite(row.balanceUnits) ? row.balanceUnits : null,
-    			balanceError: typeof row?.balanceError === "string" ? row.balanceError : ""
-    		}))
     	};
     }
     /**
@@ -1217,23 +1069,15 @@ window.__ModuleLoader__.load({
     		lastRun: lastRun ?? previous?.lastRun ?? null,
     		patchPath: typeof body.patchPath === "string" ? body.patchPath : "",
     		rowId: typeof body.rowId === "string" ? body.rowId : "",
-    		endpoint: readEndpoint(body.endpoint, previous?.endpoint),
-    		lastBalance: readLastBalance(body.lastBalance, previous?.lastBalance),
-    		lastModelRequest: objectOrNull(body.lastModelRequest, previous?.lastModelRequest),
     		onboarding: readOnboarding(body.onboarding, previous?.onboarding)
     	};
     }
     /**
-    * Разобрать ответ `PUT /cvc/config` и `POST /cvc/endpoint`.
+    * Разобрать ответ `PUT /cvc/config`.
     *
     * Хост присылает действующий конфиг после нормализации, поэтому стор берёт его,
     * а не черновик формы: иначе форма и хост разошлись бы молча. Ответ несёт и
-    * свежий блок `endpoint` — он становится текущим доменом кнопок без повторного
-    * `GET /cvc/state`, что важно после правки `providers.endpoints`.
-    *
-    * `configShape` меняется только когда хост его явно прислал: ответ
-    * переключателя домена форму патча не меняет, и потерянная подсказка про legacy
-    * заставила бы пользователя думать, что конфиг уже переехал на группы 2.x.
+    * свежий `configShape` (запись групп снимает подсказку про legacy-патч).
     *
     * @param {unknown} payload - тело ответа.
     * @param {object} previous - прежнее состояние.
@@ -1249,9 +1093,6 @@ window.__ModuleLoader__.load({
     		config,
     		features: readFeatures(body.features, config),
     		configShape: body.configShape === "legacy" || body.configShape === "v2" ? body.configShape : previous.configShape,
-    		endpoint: readEndpoint(body.endpoint, previous.endpoint),
-    		lastBalance: readLastBalance(body.lastBalance, previous.lastBalance),
-    		lastModelRequest: objectOrNull(body.lastModelRequest, previous.lastModelRequest),
     		onboarding: readOnboarding(body.onboarding, previous.onboarding)
     	};
     }
@@ -1444,20 +1285,6 @@ window.__ModuleLoader__.load({
     			return state;
     		},
     		/**
-    		* Переключить домен CheapVibeCode одной кнопкой.
-    		*
-    		* Хост пишет `baseURL` маршрута в профильный патч и отвечает свежим
-    		* состоянием, поэтому второй запрос не нужен: кнопки сразу показывают
-    		* новый текущий домен.
-    		*
-    		* @param {string} baseURL - адрес из `providers.endpoints`.
-    		* @returns {Promise<object>} новое состояние.
-    		*/
-    		async setEndpoint(baseURL) {
-    			commit(applySaved(await call("POST", "/endpoint", { baseURL }), state));
-    			return state;
-    		},
-    		/**
     		* Подключить CheapVibeCode к профилю.
     		*
     		* После успеха стор перечитывает `/cvc/state`: в ответе онбординга нет
@@ -1508,29 +1335,19 @@ window.__ModuleLoader__.load({
     			return readRoute(fetchImpl, "/coefficients", options.prefix ?? "/cvc");
     		},
     		/**
-    		* Прочитать баланс.
-    		*
-    		* Успешный ответ сразу попадает в `state.lastBalance`: блок «Последние
-    		* запросы» на странице настроек должен показывать домен, который ответил,
-    		* без отдельного `GET /cvc/state`. Неудача прежний снимок не затирает.
+    		* Прочитать баланс для панели баланса.
     		*
     		* @returns {Promise<{ok: boolean, status: number, body: any, error: string}>} результат.
     		*/
     		async balance() {
-    			const result = await readRoute(fetchImpl, "/balance", options.prefix ?? "/cvc");
-    			if (result.ok === true) commit({
-    				...state,
-    				lastBalance: readLastBalance(result.body, state.lastBalance)
-    			});
-    			return result;
+    			return readRoute(fetchImpl, "/balance", options.prefix ?? "/cvc");
     		}
     	};
     	return store;
     }
     // src/client/settings.js
     /**
-    * Страница настроек плагина: три переключателя функций, automatic domain
-    * fallback и группы параметров.
+    * Страница настроек плагина: три переключателя функций и группы параметров.
     *
     * Разметка выросла из страницы 1.0.0: те же поля, тот же порядок кнопок и тот
     * же блок «последний прогон». Добавлены переключатели функций, поэтому страница
@@ -1542,6 +1359,8 @@ window.__ModuleLoader__.load({
     * @module cvc-catalog-sync-plugin/client/settings
     */
     const h$2 = react.default.createElement;
+    /** Основные домены CVC для выбора стартового адреса маршрута в онбординге. */
+    const ONBOARDING_BASE_URLS = Object.freeze(["https://ru.cheapvibecode.ru/v1", "https://cheapvibecode.ru/v1"]);
     /** Текст ошибки из исключения. */
     function messageOf(error) {
     	return error instanceof Error ? error.message : String(error);
@@ -1604,136 +1423,6 @@ window.__ModuleLoader__.load({
     /** Список как одна строка, без пустых значений. */
     function joinList(list) {
     	return Array.isArray(list) && list.length > 0 ? list.join(", ") : "";
-    }
-    /**
-    * Имя хоста адреса: подпись кнопки переключения домена.
-    *
-    * Нечитаемый адрес показывается как есть — кнопка обязана существовать и для
-    * значения, которое хост отдал не URL, иначе домен нельзя переключить.
-    *
-    * @param {unknown} value - базовый адрес.
-    * @returns {string} hostname или исходная строка.
-    */
-    function hostnameOf(value) {
-    	const text = typeof value === "string" ? value.trim() : "";
-    	if (text.length === 0) return "";
-    	try {
-    		const host = new URL(text).hostname;
-    		return host.length > 0 ? host : text;
-    	} catch {
-    		return text;
-    	}
-    }
-    /**
-    * Совпадают ли два базовых адреса.
-    *
-    * Хвостовой слэш и регистр не различают домены: кнопка шлёт адрес из списка
-    * `providers.endpoints`, а маршрут хранит его в том виде, в каком его записали.
-    *
-    * @param {unknown} left
-    * @param {unknown} right
-    * @returns {boolean}
-    */
-    function sameBaseURL(left, right) {
-    	const normalize = (value) => String(value ?? "").trim().toLowerCase().replace(/\/+$/, "");
-    	const one = normalize(left);
-    	return one.length > 0 && one === normalize(right);
-    }
-    /**
-    * Блок переключения домена CheapVibeCode.
-    *
-    * Одна кнопка на каждый адрес из `providers.endpoints`: подпись — hostname,
-    * подсказка — полный URL, текущий домен отмечен `aria-pressed` и выключен.
-    * Клик сразу пишет `baseURL` маршрута в профильный патч; кнопки «Сохранить»
-    * здесь нет, потому что это аварийный переключатель, а не настройка.
-    *
-    * @param {object} props
-    * @param {(key: string) => string} props.t - перевод по ключу словаря.
-    * @param {object | null} props.endpoint - блок `endpoint` из состояния.
-    * @param {boolean} props.busy - идёт ли переключение.
-    * @param {boolean} props.disabled - запретить клики (идёт другая операция).
-    * @param {(baseURL: string) => void} props.onSwitch - переключить домен.
-    */
-    function EndpointBlock({ t, endpoint, busy, disabled, onSwitch }) {
-    	const endpoints = Array.isArray(endpoint?.endpoints) ? endpoint.endpoints : [];
-    	const current = typeof endpoint?.currentBaseURL === "string" ? endpoint.currentBaseURL : "";
-    	return h$2("div", {
-    		className: "cvc2-group",
-    		"data-group": "endpoint",
-    		"data-cvc": "endpoint",
-    		"data-busy": busy === true
-    	}, h$2("h3", null, t("endpointTitle")), h$2("p", { className: "cvc2-features-note" }, t("endpointNote")), h$2("div", {
-    		className: "cvc2-line cvc2-muted",
-    		"data-cvc": "endpoint-current"
-    	}, h$2("b", null, t("endpointRoute")), " ", h$2("span", { className: "cvc2-mono" }, current.length > 0 ? current : t("endpointUnknown"))), endpoints.length === 0 ? h$2("div", {
-    		className: "cvc2-muted",
-    		"data-cvc": "endpoint-none"
-    	}, t("endpointNone")) : h$2("div", {
-    		className: "cvc2-actions cvc2-endpoints",
-    		"data-cvc": "endpoint-list"
-    	}, endpoints.map((url) => {
-    		const active = sameBaseURL(url, current);
-    		return h$2("button", {
-    			type: "button",
-    			className: "cvc2-btn cvc2-endpoint",
-    			key: url,
-    			title: url,
-    			"data-cvc": "endpoint-button",
-    			"data-endpoint": url,
-    			"data-active": active,
-    			"aria-pressed": active,
-    			disabled: disabled === true || active,
-    			onClick: () => onSwitch(url)
-    		}, hostnameOf(url), active ? h$2("span", { className: "cvc2-muted" }, ` · ${t("endpointCurrent")}`) : null);
-    	})));
-    }
-    /** Одна строка блока «Последние запросы». */
-    function requestLine(key, label, value, tone) {
-    	return h$2("div", {
-    		className: tone === "error" ? "cvc2-line cvc2-error" : "cvc2-line",
-    		key
-    	}, h$2("b", null, label), h$2("span", { className: "cvc2-mono" }, ` ${value}`));
-    }
-    /**
-    * Домены последних запросов: каталог, баланс и перехваченные запросы к модели.
-    *
-    * Все три источника независимы, и любого из них может не быть — тогда строка
-    * показывает «нет данных», а не сконфигурированный адрес. Показывать настроенный
-    * домен как сработавший нельзя: именно его падение и привело к фолбэку.
-    *
-    * @param {object} props
-    * @param {(key: string) => string} props.t - перевод по ключу словаря.
-    * @param {object} props.state - состояние стора.
-    */
-    function LastRequestsBlock({ t, state }) {
-    	const source = state !== null && typeof state === "object" ? state : {};
-    	const lastRun = source.lastRun !== null && typeof source.lastRun === "object" ? source.lastRun : null;
-    	const budget = (Number.isFinite(source.endpoint?.retries) ? source.endpoint.retries : 0) + 1;
-    	const lines = [];
-    	const catalogDomain = typeof lastRun?.endpointDomain === "string" ? lastRun.endpointDomain : "";
-    	const catalogAttempts = Number.isInteger(lastRun?.endpointAttempts) ? lastRun.endpointAttempts : 0;
-    	const catalogNote = [lastRun?.endpointFallback === true ? t("fallbackLabel") : "", catalogAttempts > 1 ? `${t("attemptsLabel")} ${catalogAttempts}/${budget}` : ""].filter(Boolean).join(", ");
-    	lines.push(requestLine("models", t("lastModels"), catalogDomain.length > 0 ? `${catalogDomain}${catalogNote.length > 0 ? ` (${catalogNote})` : ""}` : t("noData")));
-    	const balanceRows = Array.isArray(source.lastBalance?.providers) ? source.lastBalance.providers : [];
-    	if (balanceRows.length === 0) lines.push(requestLine("balance", t("lastBalance"), t("noData")));
-    	else balanceRows.forEach((row, index) => {
-    		const name = row?.displayName || row?.provider || "—";
-    		const used = typeof row?.usedDomain === "string" && row.usedDomain.length > 0 ? row.usedDomain : "";
-    		const value = used.length > 0 ? `${used}${row?.fallback === true ? ` (${t("fallbackLabel")})` : ""}` : row?.balanceError ? String(row.balanceError) : t("noData");
-    		lines.push(requestLine(`balance-${index}`, `${t("lastBalance")}: ${name}`, value, used.length === 0 && row?.balanceError ? "error" : ""));
-    	});
-    	const model = source.lastModelRequest;
-    	if (model === null || model === void 0) lines.push(requestLine("model", t("lastModelRequest"), t("noData")));
-    	else {
-    		const tried = Array.isArray(model.attempts) ? model.attempts.length : 0;
-    		const used = typeof model.usedDomain === "string" ? model.usedDomain : "";
-    		const value = model.ok === true ? `${used.length > 0 ? used : t("noData")}${model.fallback === true ? ` (${t("fallbackLabel")}, ${t("attemptsLabel")} ${tried})` : ""}` : `${typeof model.error === "string" && model.error.length > 0 ? model.error : t("runError")}${tried > 0 ? ` (${t("attemptsLabel")} ${tried})` : ""}`;
-    		lines.push(requestLine("model", t("lastModelRequest"), value, model.ok === true ? "" : "error"));
-    	}
-    	return h$2("div", {
-    		className: "cvc2-status",
-    		"data-cvc": "last-requests"
-    	}, h$2("h3", null, t("lastRequests")), ...lines);
     }
     /**
     * Итог последнего прогона.
@@ -1803,7 +1492,10 @@ window.__ModuleLoader__.load({
     function OnboardingBlock({ t, onboarding, config, busy, disabled, onOnboard }) {
     	const [apiKey, setApiKey] = react.default.useState("");
     	const [provider, setProvider] = react.default.useState("cheapvibecode");
-    	const [baseURL, setBaseURL] = react.default.useState(() => typeof config?.providers?.baseURL === "string" ? config.providers.baseURL : "");
+    	const [baseURL, setBaseURL] = react.default.useState(() => {
+    		const configured = typeof config?.providers?.baseURL === "string" ? config.providers.baseURL : "";
+    		return ONBOARDING_BASE_URLS.includes(configured) ? configured : ONBOARDING_BASE_URLS[0];
+    	});
     	const [defaultModel, setDefaultModel] = react.default.useState("");
     	const [setDefault, setSetDefault] = react.default.useState(true);
     	const [error, setError] = react.default.useState("");
@@ -1848,8 +1540,7 @@ window.__ModuleLoader__.load({
     		"data-cvc": "onboarding-status"
     	}, `${t("onboardingConnected")}: ${onboarding.provider} → ${onboarding.baseURL}`));
     	const keyReady = onboarding.keyConfigured === true;
-    	const endpoints = Array.isArray(config?.providers?.endpoints) ? config.providers.endpoints : [];
-    	const options = endpoints.length > 0 ? endpoints : [baseURL];
+    	const options = ONBOARDING_BASE_URLS;
     	return h$2("div", {
     		className: "cvc2-group",
     		"data-group": "onboarding",
@@ -2085,26 +1776,6 @@ window.__ModuleLoader__.load({
     			text: t("resetDone")
     		});
     	}, [t]);
-    	const onEndpoint = react.default.useCallback(async (baseURL) => {
-    		setBusy("endpoint");
-    		setNote(null);
-    		try {
-    			await store.setEndpoint(baseURL);
-    			const next = store.getState();
-    			setSnapshot(next);
-    			setNote({
-    				kind: "ok",
-    				text: `${t("endpointSwitched")} ${hostnameOf(baseURL)}`
-    			});
-    		} catch (error) {
-    			setNote({
-    				kind: "error",
-    				text: `${t("errEndpoint")}: ${messageOf(error)}`
-    			});
-    		} finally {
-    			setBusy("");
-    		}
-    	}, [store, t]);
     	const onOnboard = react.default.useCallback(async (input) => {
     		setBusy("onboard");
     		setNote(null);
@@ -2173,21 +1844,10 @@ window.__ModuleLoader__.load({
     		feature: item.key,
     		label: t(item.labelKey),
     		onChange: (next) => setDraft((current) => withFeature(current, item.key, next))
-    	}))))), h$2(EndpointBlock, {
-    		t,
-    		endpoint: snapshot.endpoint,
-    		busy: busy === "endpoint",
-    		disabled,
-    		onSwitch: onEndpoint,
-    		key: "endpoint"
-    	}), ...groups, h$2(StatusBlock, {
+    	}))))), ...groups, h$2(StatusBlock, {
     		t,
     		value: status,
     		key: "status"
-    	}), h$2(LastRequestsBlock, {
-    		t,
-    		state: snapshot,
-    		key: "last-requests"
     	}), h$2("div", {
     		className: "cvc2-actions",
     		"data-cvc": "actions",
@@ -2653,14 +2313,8 @@ window.__ModuleLoader__.load({
     	const [error, setError] = react.default.useState("");
     	const [pos, setPos] = react.default.useState(() => loadPos(globalThis.localStorage));
     	const [dragging, setDragging] = react.default.useState(false);
-    	const [host, setHost] = react.default.useState(() => typeof store?.getState === "function" ? store.getState() : null);
     	const nodeRef = react.default.useRef(null);
     	const dragRef = react.default.useRef(null);
-    	react.default.useEffect(() => {
-    		if (typeof store?.subscribe !== "function") return void 0;
-    		const off = store.subscribe((next) => setHost(next));
-    		return () => off();
-    	}, [store]);
     	const load = react.default.useCallback(async () => {
     		setBusy(true);
     		setError("");
@@ -2860,13 +2514,6 @@ window.__ModuleLoader__.load({
     		className: "cvc2-bal-muted",
     		key: "none"
     	}, t("balanceNone")));
-    	const lastRun = host?.lastRun !== null && typeof host?.lastRun === "object" ? host.lastRun : host?.status;
-    	const catalogDomain = typeof lastRun?.endpointDomain === "string" ? lastRun.endpointDomain : "";
-    	if (catalogDomain.length > 0) rows.push(h$1("div", {
-    		className: "cvc2-bal-row cvc2-bal-muted",
-    		key: "catalog-domain",
-    		"data-cvc": "balance-catalog-domain"
-    	}, h$1("span", null, t("balanceCatalogDomain")), h$1("span", null, `${catalogDomain}${lastRun?.endpointFallback === true ? ` · ${t("balanceFallback")}` : ""}`)));
     	providers.forEach((provider, index) => {
     		const card = [];
     		card.push(h$1("div", {
@@ -2877,16 +2524,6 @@ window.__ModuleLoader__.load({
     			className: "cvc2-bal-row cvc2-bal-muted",
     			key: "url"
     		}, h$1("span", null, provider.baseURL), h$1("span", null, provider?.keySet === true ? `${provider?.apiKeyEnv ?? ""} ✓` : t("balanceKeyMissing"))));
-    		const usedDomain = typeof provider?.usedDomain === "string" ? provider.usedDomain : "";
-    		if (usedDomain.length > 0) {
-    			const attempts = Number.isInteger(provider?.attempts) ? provider.attempts : 0;
-    			const details = [provider?.fallback === true ? t("balanceFallback") : "", attempts > 1 ? `${t("balanceAttempts")}: ${attempts}` : ""].filter(Boolean).join(" · ");
-    			card.push(h$1("div", {
-    				className: "cvc2-bal-row",
-    				key: "used",
-    				"data-cvc": "balance-domain"
-    			}, h$1("span", null, t("balanceDomain")), h$1("span", { className: "cvc2-bal-domain" }, `${usedDomain}${details.length > 0 ? ` (${details})` : ""}`)));
-    		}
     		if (provider?.balanceUnits !== null && provider?.balanceUnits !== void 0) card.push(h$1("div", {
     			className: "cvc2-bal-row",
     			key: "bal"
@@ -2895,18 +2532,10 @@ window.__ModuleLoader__.load({
     			className: "cvc2-bal-row cvc2-bal-muted",
     			key: "spent"
     		}, h$1("span", null, t("balanceSpent")), h$1("span", null, formatUnits(provider.spentSinceLast))));
-    		if (provider?.balanceError) {
-    			card.push(h$1("div", {
-    				className: "cvc2-bal-msg cvc2-bal-bad",
-    				key: "be"
-    			}, String(provider.balanceError)));
-    			const tried = Array.isArray(provider?.attemptDomains) ? provider.attemptDomains : [];
-    			if (tried.length > 0) card.push(h$1("div", {
-    				className: "cvc2-bal-row cvc2-bal-muted",
-    				key: "tried",
-    				"data-cvc": "balance-tried"
-    			}, h$1("span", null, t("balanceTried")), h$1("span", null, tried.join(", "))));
-    		}
+    		if (provider?.balanceError) card.push(h$1("div", {
+    			className: "cvc2-bal-msg cvc2-bal-bad",
+    			key: "be"
+    		}, String(provider.balanceError)));
     		rows.push(h$1("div", {
     			className: "cvc2-bal-card",
     			key: `card-${index}`,

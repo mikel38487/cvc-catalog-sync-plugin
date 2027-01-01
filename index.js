@@ -1,12 +1,15 @@
 /**
- * cvc-catalog-sync-plugin 2.0.0 — три функции CheapVibeCode в одном плагине.
+ * cvc-catalog-sync-plugin — три функции CheapVibeCode в одном плагине.
  *
  * Синхронизация каталога, коэффициенты моделей и баланс ключа включаются
  * независимо группой `features`. Выключенная функция не регистрирует ничего:
  * её маршрут отвечает 404, таймер не создаётся, инструмент не появляется.
  * Страница настроек существует всегда — это и есть переключатель.
- * Четвёртый переключатель `features.domainFallback` управляет автоматическим
- * обходом доменов во всех трёх функциях и экспериментальной обёрткой модели.
+ *
+ * Плагин обращается только к `baseURL` маршрута из профиля и не перехватывает
+ * `globalThis.fetch`: выбор лучшего домена CVC — задача официального
+ * CheapCode Helper. `providers.retries` повторяет временные сбои на том же
+ * `baseURL`, не меняя домен.
  *
  * Все поля `Config` объявлены `.volatile()`, поэтому правка строки патча
  * приходит событием `loader/volatile-update` и применяется на лету: каркас
@@ -33,12 +36,11 @@ import {
 } from './lib/config.js'
 import * as apiModule from './lib/cvc-api.js'
 import { CvcApiError, fetchLevels, fetchModels } from './lib/cvc-api.js'
-import { endpointCandidates, withEndpointFallback } from './lib/fallback.js'
 import * as httpModule from './lib/http.js'
 import { CVC_PREFIX, createRouter, methodNotAllowed, sendJson } from './lib/http.js'
-import { createModelFallback } from './lib/model-fallback.js'
 import { installOnboardingRoutes } from './lib/onboarding.js'
 import * as providersModule from './lib/providers.js'
+import { withRetries } from './lib/retry.js'
 import {
   apiKeyFor, catalogTarget, findProviderEntry, findProviderRow, resolveCatalogTarget,
   resolveKey, resolveRoutes, routesFromEntry, sameCatalogTarget,
@@ -130,21 +132,19 @@ export function apply(ctx, config = {}) {
         .map(({ provider, displayName }) => ({ provider, displayName }))
       const key = await resolveKey(ctx, target.keyRef)
       signal.throwIfAborted()
-      // Фолбэк по доменам CVC: сохранённый baseURL маршрута не меняется,
-      // подмена живёт только внутри этого запроса, а отчёт едет в `data`.
-      const { value, report } = await withEndpointFallback({
-        configuredBaseURL: target.route.baseURL,
-        endpoints: cfg.providers.endpoints,
+      // Только адрес маршрута: временные сбои повторяются на том же baseURL,
+      // без обхода других доменов (ими занимается CheapCode Helper).
+      const { value } = await withRetries({
         retries: cfg.providers.retries,
-        useAlternates: cfg.features.domainFallback === true,
-        secret: key,
         signal,
-        run: (baseURL) => fetchModels({ baseURL, key, timeoutMs: cfg.providers.timeoutMs, signal }),
+        run: () => fetchModels({
+          baseURL: target.route.baseURL,
+          key,
+          timeoutMs: cfg.providers.timeoutMs,
+          signal,
+        }),
       })
-      if (report.fallback === true) {
-        log('warn', `catalog: ${report.configuredBaseURL} did not answer, used ${report.usedDomain} after ${report.attempts.length} attempt(s)`)
-      }
-      return { models: value, providers, fetchedAt: new Date().toISOString(), endpoint: report }
+      return { models: value, providers, fetchedAt: new Date().toISOString() }
     },
     ttlMs: () => Math.max(1, current.coefficients.refreshMinutes) * 60000,
   })
@@ -181,47 +181,6 @@ export function apply(ctx, config = {}) {
     throw new CvcApiError('no-route', selection.error.length > 0
       ? selection.error
       : `no CVC provider route is configured in "${cfg.providers.entryId}"`)
-  }
-
-  /**
-   * Кандидаты для перехвата запросов к модели: `baseURL` маршрута первым,
-   * затем `providers.endpoints` без повторов.
-   * @returns {string[]}
-   */
-  function modelEndpointCandidates() {
-    const cfg = current
-    const entry = findProviderRow(ctx, cfg.providers.entryId, cfg)
-    const selection = resolveCatalogTarget(entry, cfg)
-    // Неоднозначность или подсказка на не-CVC маршрут — не повод молча выбрать
-    // другой домен: без разрешённого маршрута обёртка не перехватывает запросы.
-    if (selection.route === undefined) return []
-    return endpointCandidates(selection.route.baseURL, cfg.providers.endpoints, cfg.features.domainFallback === true)
-  }
-
-  /**
-   * Экспериментальный перехват сетевых ошибок запросов к модели.
-   *
-   * Живёт на `globalThis.fetch`, потому что OpenAI SDK внутри pi-ai берёт его
-   * при создании клиента и не принимает подмену через конфиг. Ставится и
-   * снимается по `providers.modelFallback`; последний отчёт уходит в
-   * `/cvc/state` как `lastModelRequest`.
-   */
-  const modelFallback = createModelFallback({
-    candidates: modelEndpointCandidates,
-    retries: () => current.providers.retries,
-    log,
-  })
-
-  /** Привести обёртку `fetch` в соответствие с флагом `providers.modelFallback`. */
-  function syncModelFallback() {
-    const wanted = current.providers.modelFallback === true && current.features.domainFallback === true
-    if (wanted && !modelFallback.installed()) {
-      modelFallback.install()
-      log('info', 'experimental model-request fallback installed on globalThis.fetch')
-    } else if (!wanted && modelFallback.installed()) {
-      modelFallback.dispose()
-      log('info', 'experimental model-request fallback removed from globalThis.fetch')
-    }
   }
 
   /**
@@ -348,7 +307,6 @@ export function apply(ctx, config = {}) {
     for (const feature of MODULE_FEATURE_KEYS) {
       if (current.features[feature] === true) mountFeature(feature)
     }
-    syncModelFallback()
     log('info', 'configuration updated without restart')
   }
 
@@ -362,14 +320,6 @@ export function apply(ctx, config = {}) {
         version: VERSION,
         readConfig: () => current,
         store,
-        readLastBalance: () => balanceModule.lastBalanceSnapshot(featureDeps),
-        readLastModelRequest: () => modelFallback.report(),
-        // Смена домена маршрута обязана обнулить кэш каталога: `cacheFor`
-        // сравнивает target, но ждать следующего чтения незачем.
-        onEndpointChange: () => {
-          cachedTarget = undefined
-          cache.clear()
-        },
       }),
       installOnboardingRoutes(router, {
         ctx,
@@ -399,7 +349,6 @@ export function apply(ctx, config = {}) {
   for (const feature of MODULE_FEATURE_KEYS) {
     if (current.features[feature] === true) mountFeature(feature)
   }
-  syncModelFallback()
 
   // Правка volatile-полей строки патча: перемонтировать функции по новым
   // значениям. `sameConfig` не даст сделать работу дважды (например, после
@@ -408,11 +357,9 @@ export function apply(ctx, config = {}) {
     applyConfig(readPluginConfig(config))
   }), 'cvc-catalog-sync: volatile config')
 
-  // Выключение плагина снимает всё, что зарегистрировали функции, включая
-  // обёртку глобального `fetch`: чужой код не должен остаться на нашей подмене.
+  // Выключение плагина снимает всё, что зарегистрировали функции.
   ctx.effect(() => () => {
     for (const feature of MODULE_FEATURE_KEYS) unmountFeature(feature)
-    modelFallback.dispose()
     cache.clear()
   }, 'cvc-catalog-sync: feature teardown')
 

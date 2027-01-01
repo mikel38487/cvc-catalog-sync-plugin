@@ -28,7 +28,7 @@ The development line used for the merge and the original live checks was DSH
 directory, and a volatile field edit arrives as `loader/volatile-update` without a
 second `apply`. That covers the mechanics this plugin depends on. Versions 2.0.5
 and 2.0.7 check the browser entry and host HTTP authorization against DSH
-`0.3.0-rc.1`. Version 2.2.1 is checked against DSH `0.4.0-rc.1`: the upgrade
+`0.3.0-rc.1`. Versions 2.2.1 and 3.0.0 are checked against DSH `0.4.0-rc.1`: the upgrade
 guides from `0.3.0-rc.2` through `0.4.0-alpha.3`, the installed sources, the real
 `evaluatePluginCompatibility`, the live Host tool, the Client registrations and a
 standalone smoke against the installed `WebServer`. Every other slot and service
@@ -162,36 +162,16 @@ names the surface, what the plugin does with it, and the symptom when it changes
 | `ctx.locale.register` / `ctx.locale.bind` | `src/client/index.js` | the en/ru dictionaries, including the section label | the interface falls back to dictionary keys or loses the section title |
 | `window.__ModuleLoader__.load` | `tools/build-client.mjs` | the wrapper the DSH client loader expects | the browser half does not load; `client.js` is not registered |
 
-## Experimental private contract: the global `fetch`
+## The global `fetch` is no longer touched
 
-`providers.modelFallback` wraps `globalThis.fetch` in the host process while
-`features.domainFallback` is on (both default to true). This is
-**not** a DSH API and is not covered by any compatibility promise — it is an
-experiment that depends on a chain of private implementation details, verified
-against the DSH 0.3 and pi-ai sources:
-
-| Assumption | Where it comes from | If it stops holding |
-| --- | --- | --- |
-| model requests go through the global `fetch` | `dsh-llm-pi-ai` → pi-ai `openai-completions` → `new OpenAI({ baseURL, fetch: undefined })`; the SDK takes `globalThis.fetch` when it builds a client for a stream | the wrapper never matches; model requests go through untouched and DSH's own retry is the only one |
-| the call shape is `fetch(url, init)` with a URL **string** | the OpenAI SDK | a `Request` object is passed straight to the original `fetch`, again without interception |
-| `init.body` is a JSON string, so it can be sent again | the OpenAI SDK | a `ReadableStream` or async-iterable body is detected and sent once, without a retry |
-| connection failures reject with a `code` on the error or on its `cause` | undici / `node:net` | the error is not classified as a connection failure and is rethrown at once |
-| the inference paths end with `/chat/completions`, `/responses` or `/messages` | the OpenAI-compatible and Anthropic-compatible surfaces CVC exposes | a new path is simply not intercepted; nothing else breaks |
-
-The wrapper is defensive on purpose: it only ever rewrites a request whose host is
-already a CVC candidate (replacing the matched candidate base, or only the origin
-when no base matches), it never rewrites the stored `baseURL`, and it removes
-itself when the flag is turned off or the plugin stops — and only if
-`globalThis.fetch` is still ours, so another plugin's wrapper is left in place.
-Each install captures its own neighbour in the chain at install time, so a
-wrapper another plugin kept a reference to stays a transparent pass-through after
-our removal instead of recursing, and re-installing on top of a foreign wrapper
-still reaches the network. The worst realistic failure is therefore "the
-interception stops doing anything", not "a broken request".
-
-Turn it off with `providers.modelFallback: false` if a DSH or pi-ai update makes
-model requests behave oddly; turning off `features.domainFallback` removes the
-wrapper as well. Nothing else in the plugin depends on the model flag.
+Version 2.1.0 added an experimental `providers.modelFallback` wrapper around
+`globalThis.fetch` and a domain failover over `providers.endpoints`. Both were
+removed in 3.0.0: the plugin never wraps `globalThis.fetch`, never rewrites a
+model request URL and never switches domains. It only calls the route's own
+`baseURL` (and `catalog.installerUrls`), so there is no private DSH/pi-ai
+contract left to watch here. Choosing the best CheapVibeCode domain is the job
+of the official
+[CheapCode Helper](https://ru.cheapvibecode.ru/docs#helper).
 
 ## What to do when DSH changes
 
@@ -212,14 +192,14 @@ wrapper as well. Nothing else in the plugin depends on the model flag.
    same model id can belong to another provider.
 6. If the theme tokens are renamed, `src/client/css.js` is the only file with
    colours. Keep using tokens; hard-coded colours would break the light theme.
-7. If pi-ai starts passing its own `fetch` to the OpenAI client, the model-request
-   interception in `lib/model-fallback.js` stops matching. Check the assumptions in
-   the table above before touching the module.
+7. The plugin does not wrap `globalThis.fetch` since 3.0.0, so a change in how
+   pi-ai builds its client does not affect it.
 8. Run the tests after the change. `test/client-render.test.mjs` mounts the page
    on a fake React and fails when a registration shape changes;
    `test/gating.test.mjs` fails when the volatile path stops mounting or
-   unmounting a function; `test/model-fallback.test.mjs` fails when the wrapper
-   stops restoring the global `fetch`.
+   unmounting a function; `test/api.test.mjs` fails if the plugin starts wrapping
+   `globalThis.fetch`, retries a request on another domain or still serves
+   `POST /cvc/endpoint`.
 
 ## Deliberate non-dependencies
 
@@ -239,6 +219,7 @@ wrapper as well. Nothing else in the plugin depends on the model flag.
 
 | Plugin version | DSH range | Notes |
 | --- | --- | --- |
+| 3.0.0 | `>=0.2.2-rc.3 <0.5.0-0` | removed automatic domain fallback and the `globalThis.fetch` wrapper; requests stay on the route's `baseURL`, `providers.retries` repeats temporary failures on the same address; `POST /cvc/endpoint` and the domain fields of `/cvc/state` and tools removed; choosing the best domain is left to CheapCode Helper |
 | 2.2.1 | `>=0.2.2-rc.3 <0.5.0-0` | moved the range to the top-level `engines.dsh`, widened it for DSH 0.4; checked on DSH 0.4.0-rc.1 |
 | 2.2.0 | `>=0.2.2-rc.3 <0.4.0` | CVC route resolved by `baseURL` (`catalog.provider` is an optional hint), **Connect CheapVibeCode** onboarding block and `POST /cvc/onboard` |
 | 2.1.0 | `>=0.2.2-rc.3 <0.4.0` | domain failover with the `features.domainFallback` switch, `POST /cvc/endpoint`, and the experimental `globalThis.fetch` wrapper for model requests (`providers.modelFallback`) |
@@ -276,7 +257,7 @@ the older rows list what those releases declared.
 установки, а правка volatile-поля приходит событием `loader/volatile-update` без
 повторного `apply`. Это покрывает механику, от которой плагин зависит. Версии
 2.0.5 и 2.0.7 дополнительно проверяют браузерную точку входа и HTTP-авторизацию
-на хосте на DSH `0.3.0-rc.1`. Версия 2.2.1 проверена на DSH `0.4.0-rc.1`:
+на хосте на DSH `0.3.0-rc.1`. Версии 2.2.1 и 3.0.0 проверены на DSH `0.4.0-rc.1`:
 upgrade-guide с `0.3.0-rc.2` по `0.4.0-alpha.3`, исходники установленной версии,
 настоящая `evaluatePluginCompatibility`, живой инструмент Host, клиентские
 регистрации и standalone smoke на установленном `WebServer`. Все остальные слоты
@@ -419,36 +400,15 @@ DSH, и поэтому экспорт `inject` нельзя убирать.
 | `ctx.locale.register` / `ctx.locale.bind` | `src/client/index.js` | словари en/ru, включая подпись раздела | интерфейс покажет ключи словаря или потеряет заголовок раздела |
 | `window.__ModuleLoader__.load` | `tools/build-client.mjs` | обёртку, которую ждёт загрузчик клиента DSH | браузерная половина не загрузится; `client.js` не зарегистрируется |
 
-## Экспериментальный приватный контракт: глобальный `fetch`
+## Глобальный `fetch` больше не трогается
 
-`providers.modelFallback` подменяет `globalThis.fetch` в процессе хоста, пока
-включён `features.domainFallback` (оба флага по умолчанию true). Это
-**не** API DSH и никаким обещанием совместимости не покрыто — эксперимент
-держится на цепочке приватных деталей реализации, проверенной по исходникам
-DSH 0.3 и pi-ai:
-
-| Допущение | Откуда оно взялось | Если перестанет выполняться |
-| --- | --- | --- |
-| запросы к модели идут через глобальный `fetch` | `dsh-llm-pi-ai` → pi-ai `openai-completions` → `new OpenAI({ baseURL, fetch: undefined })`; SDK берёт `globalThis.fetch` при создании клиента на стрим | обёртка ни с чем не совпадёт; запросы к модели пойдут насквозь, и единственным повтором останется штатный ретрай DSH |
-| форма вызова — `fetch(url, init)` с адресом-**строкой** | OpenAI SDK | объект `Request` передаётся в оригинальный `fetch` как есть, тоже без перехвата |
-| `init.body` — JSON-строка, поэтому тело можно отправить ещё раз | OpenAI SDK | тело-`ReadableStream` или async-итератор распознаётся и отправляется один раз, без повтора |
-| сбой подключения отклоняется ошибкой с `code` на ней или на её `cause` | undici / `node:net` | ошибка не классифицируется как сбой подключения и пробрасывается сразу |
-| inference-пути заканчиваются на `/chat/completions`, `/responses` или `/messages` | OpenAI- и Anthropic-совместимые поверхности CVC | новый путь просто не перехватывается; больше ничего не ломается |
-
-Обёртка намеренно оборонительная: она переписывает только запрос, чей хост уже
-есть среди кандидатов CVC (заменяя совпавшую базу кандидата, а если база не
-опознана — только origin), никогда не переписывает сохранённый `baseURL` и
-снимает себя при выключении флага и при остановке плагина — причём только если на
-`globalThis.fetch` всё ещё она, поэтому чужая обёртка остаётся на месте. Каждая
-установка захватывает своего соседа по цепочке на момент установки, поэтому
-обёртка, ссылку на которую сохранил чужой плагин, после нашего снятия остаётся
-прозрачной передачей дальше и не зацикливается, а повторная установка поверх
-чужой обёртки всё равно доходит до сети. Реалистичный худший исход — «перехват
-перестал что-либо делать», а не «сломанный запрос».
-
-Выключите `providers.modelFallback: false`, если обновление DSH или pi-ai
-сделало запросы к модели странными; выключение `features.domainFallback` тоже
-снимает обёртку. Больше от этого флага в плагине ничего не зависит.
+Версия 2.1.0 добавила экспериментальную обёртку `providers.modelFallback` над
+`globalThis.fetch` и обход доменов `providers.endpoints`. В 3.0.0 и то и другое
+удалено: плагин не оборачивает `globalThis.fetch`, не переписывает URL запросов
+к модели и не переключает домены. Он обращается только к `baseURL` маршрута (и
+к `catalog.installerUrls`), поэтому приватного контракта DSH/pi-ai здесь больше
+не осталось. Выбор лучшего домена CheapVibeCode — задача официального
+[CheapCode Helper](https://ru.cheapvibecode.ru/docs#helper).
 
 ## Что делать при обновлении DSH
 
@@ -471,14 +431,14 @@ DSH 0.3 и pi-ai:
 6. Если переименуют токены темы, `src/client/css.js` — единственный файл с
    цветами. Продолжайте использовать токены; жёстко заданные цвета сломают
    светлую тему.
-7. Если pi-ai начнёт передавать клиенту OpenAI собственный `fetch`, перехват
-   запросов к модели в `lib/model-fallback.js` перестанет совпадать с ними.
-   Сверьтесь с таблицей допущений выше, прежде чем править модуль.
+7. С 3.0.0 плагин не оборачивает `globalThis.fetch`, поэтому изменение того,
+   как pi-ai создаёт клиент, его не затрагивает.
 8. Прогоните тесты после правки. `test/client-render.test.mjs` монтирует
    страницу на поддельном React и падает, когда меняется форма регистрации;
    `test/gating.test.mjs` падает, когда volatile-путь перестаёт монтировать и
-   снимать функцию; `test/model-fallback.test.mjs` падает, когда обёртка перестаёт
-   возвращать глобальный `fetch` на место.
+   снимать функцию; `test/api.test.mjs` падает, если плагин снова начинает
+   подменять `globalThis.fetch`, повторять запрос на другом домене или
+   обслуживать `POST /cvc/endpoint`.
 
 ## Намеренные не-зависимости
 
@@ -499,6 +459,7 @@ DSH 0.3 и pi-ai:
 
 | Версия плагина | Диапазон DSH | Примечания |
 | --- | --- | --- |
+| 3.0.0 | `>=0.2.2-rc.3 <0.5.0-0` | удалены автоматический фолбэк доменов и обёртка `globalThis.fetch`; запросы остаются на `baseURL` маршрута, `providers.retries` повторяет временные сбои на том же адресе; удалены `POST /cvc/endpoint` и доменные поля `/cvc/state` и инструментов; выбор лучшего домена оставлен CheapCode Helper |
 | 2.2.1 | `>=0.2.2-rc.3 <0.5.0-0` | диапазон перенесён в верхнеуровневый `engines.dsh`, расширен под DSH 0.4; проверен на DSH 0.4.0-rc.1 |
 | 2.2.0 | `>=0.2.2-rc.3 <0.4.0` | маршрут CVC разрешается по `baseURL` (`catalog.provider` — необязательная подсказка), блок онбординга **Подключить CheapVibeCode** и `POST /cvc/onboard` |
 | 2.1.0 | `>=0.2.2-rc.3 <0.4.0` | обход доменов с переключателем `features.domainFallback`, `POST /cvc/endpoint` и экспериментальная обёртка `globalThis.fetch` для запросов к модели (`providers.modelFallback`) |

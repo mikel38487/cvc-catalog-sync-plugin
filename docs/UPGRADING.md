@@ -1,5 +1,23 @@
 # Upgrading to 2.0.0
 
+## Upgrading from 2.x to 3.0.0
+
+Version 3.0.0 removes the automatic domain fallback (2.1.0) and the experimental
+`globalThis.fetch` interception. Nothing needs to be changed to make the plugin
+load: the keys `features.domainFallback`, `providers.endpoints` and
+`providers.modelFallback` left in an old patch are ignored when read and dropped
+on the next save of **Settings → CVC**. `POST /cvc/endpoint` now answers `404`;
+the settings page no longer draws the domain buttons or the Last requests block;
+`cvc_catalog` and `cvc_balance` no longer return the endpoint fields; `/cvc/state`
+and `PUT /cvc/config` no longer carry `endpoint`, `lastBalance` or
+`lastModelRequest`; `POST /cvc/onboard` no longer returns `usedBaseURL`. Requests
+go only to the route's `baseURL` (plus `catalog.installerUrls`), and
+`providers.retries` repeats temporary failures on that same address. If you
+relied on the fallback to survive a dead CheapVibeCode domain, install the
+official [CheapCode Helper](https://ru.cheapvibecode.ru/docs#helper): it routes
+the CheapVibeCode domains through the best path at the system level without
+changing DSH settings.
+
 Version 2.0.0 turns one function (catalog sync) into three switchable functions
 (catalog sync, price coefficients, balance) and absorbs two plugins that used to
 be installed separately. The package name, the row id and the locale namespace do
@@ -188,6 +206,24 @@ them either way.
 ---
 
 # Обновление до 2.0.0
+
+## Обновление с 2.x до 3.0.0
+
+Версия 3.0.0 удаляет автоматический фолбэк доменов (2.1.0) и экспериментальный
+перехват `globalThis.fetch`. Чтобы плагин загрузился, ничего менять не нужно:
+ключи `features.domainFallback`, `providers.endpoints` и
+`providers.modelFallback`, оставшиеся в старом патче, игнорируются при чтении и
+убираются при следующем сохранении **Настройки → CVC**. `POST /cvc/endpoint`
+теперь отвечает `404`; страница настроек больше не рисует кнопки доменов и блок
+«Последние запросы»; `cvc_catalog` и `cvc_balance` больше не возвращают поля
+эндпоинта; `/cvc/state` и `PUT /cvc/config` больше не содержат `endpoint`,
+`lastBalance` и `lastModelRequest`; `POST /cvc/onboard` больше не возвращает
+`usedBaseURL`. Запросы идут только на `baseURL` маршрута (плюс
+`catalog.installerUrls`), а `providers.retries` повторяет временные сбои на том же
+адресе. Если вы полагались на фолбэк при недоступном домене CheapVibeCode,
+установите официальный
+[CheapCode Helper](https://ru.cheapvibecode.ru/docs#helper): он ведёт домены
+CheapVibeCode через лучший путь на уровне системы, не меняя настройки DSH.
 
 Версия 2.0.0 превращает одну функцию (синхронизацию каталога) в три отключаемые
 функции (синхронизация каталога, коэффициенты цен, баланс) и вбирает в себя два

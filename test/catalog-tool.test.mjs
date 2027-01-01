@@ -38,14 +38,13 @@ test('описание инструмента: имя, параметры и в�
   assert.deepEqual(spec.output.schema.required, [
     'action', 'ok', 'at', 'provider', 'catalogModels', 'currentModels', 'nextModels',
     'levelsSource', 'applied', 'added', 'removed', 'changed', 'warnings', 'allowlist', 'error',
-    'endpointDomain', 'endpointAttempts', 'endpointFallback',
   ])
-  assert.equal(spec.output.schema.properties.endpointDomain.type, 'string')
-  assert.equal(spec.output.schema.properties.endpointAttempts.type, 'integer')
-  assert.equal(spec.output.schema.properties.endpointFallback.type, 'boolean')
+  assert.equal('endpointDomain' in spec.output.schema.properties, false, 'полей обхода доменов нет')
+  assert.equal('endpointAttempts' in spec.output.schema.properties, false)
+  assert.equal('endpointFallback' in spec.output.schema.properties, false)
   assert.equal(spec.output.schema.additionalProperties, false)
   assert.equal(spec.timeoutMs, TOOL_TIMEOUT_MS)
-  assert.equal(spec.timeoutMs, 600000, 'покрывает худший случай фолбэка: каталог 120 с + уровни 180 с')
+  assert.equal(spec.timeoutMs, 600000, 'покрывает повторы на одном адресе: каталог 120 с + уровни 140 с')
   assert.equal(typeof spec.execute, 'function')
 })
 

@@ -42,7 +42,6 @@ routes on the same origin as the DSH web UI:
 - `POST /cvc/onboard` — the **Connect CheapVibeCode** block: the API key typed
   into the password field goes to the host in this request body (same origin,
   DSH-authorized, `application/json`, 64 KB limit);
-- `POST /cvc/endpoint` — the domain buttons of the settings page;
 - `GET /cvc/coefficients` — the model badges;
 - `GET /cvc/balance` — the balance button and panel;
 - `GET /cvc/health` — a version probe.

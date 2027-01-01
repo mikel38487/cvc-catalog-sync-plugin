@@ -13,6 +13,90 @@ under one prefix.
 
 ## [Unreleased]
 
+## [3.0.0] - 2027-01-01
+
+### English
+
+- **Removed automatic domain fallback and the experimental model-request
+  interception.** `lib/fallback.js` and `lib/model-fallback.js` are gone; the
+  plugin never switches domains and never wraps `globalThis.fetch`. It talks only
+  to the route's `baseURL` and to `catalog.installerUrls` for reasoning levels.
+- **Kept `providers.retries` as same-address retries.** The new `lib/retry.js`
+  (`withRetries`) repeats only `network`, `timeout` and HTTP 502/503/504/520–530
+  on the same fixed `baseURL`, up to `1 + retries` attempts, and rethrows any
+  other failure at once. No other domain is ever tried, cached or written into the
+  route.
+- **Removed the 2.1.0 domain surface.** Deleted `features.domainFallback`,
+  `providers.endpoints` and `providers.modelFallback` from the schema and
+  defaults (old keys in a profile patch are ignored and dropped on the next save),
+  deleted `POST /cvc/endpoint`, the **CheapVibeCode domain** switcher and the
+  **Last requests** block, and removed `endpoint`, `lastBalance` and
+  `lastModelRequest` from `/cvc/state` and `PUT /cvc/config`. `POST /cvc/onboard`
+  no longer returns `usedBaseURL`.
+- **Removed the endpoint fields from the tools.** `cvc_catalog` no longer has
+  `endpointDomain`, `endpointAttempts` and `endpointFallback`; `cvc_balance` no
+  longer has `usedDomain`, `fallback` and `attempts`; their descriptions and
+  schemas no longer promise domain failover.
+- **Installer levels are read strictly from `catalog.installerUrls`.** They are
+  not mirrored onto other domains; `providers.retries` applies to the configured
+  addresses as is.
+- **Onboarding domain list is fixed.** The **Connect CheapVibeCode** block offers
+  the two main CVC domains (`https://ru.cheapvibecode.ru/v1` and
+  `https://cheapvibecode.ru/v1`) as the starting `baseURL`, independent of the
+  removed `providers.endpoints`.
+- **Choosing the best CheapVibeCode domain is left to the official CheapCode
+  Helper** (`https://ru.cheapvibecode.ru/docs#helper`,
+  `https://github.com/itsmepicus/cheapcode-helper`), which routes the domains at
+  the system level without changing Harness settings.
+- **Tests and docs.** Removed the fallback/model-fallback suites; added
+  `test/retry.test.mjs` and regression checks that `globalThis.fetch` is never
+  replaced, that requests stay on one `baseURL`, that `POST /cvc/endpoint`
+  answers `404` and that old config keys are ignored. README EN/RU, ARCHITECTURE,
+  COMPATIBILITY, DETAIL, UPGRADING, SECURITY and locale metadata are updated;
+  `docs/screenshots/fallback.png` is removed (the settings/overview screenshots
+  predate 3.0.0 and still show the removed domain controls).
+
+### Русский
+
+- **Удалены автоматический фолбэк доменов и экспериментальный перехват
+  запросов к модели.** Файлы `lib/fallback.js` и `lib/model-fallback.js` удалены;
+  плагин не переключает домены и не подменяет `globalThis.fetch`. Он обращается
+  только к `baseURL` маршрута и к `catalog.installerUrls` для уровней мышления.
+- **`providers.retries` оставлен как повторы на том же адресе.** Новый
+  `lib/retry.js` (`withRetries`) повторяет только `network`, `timeout` и HTTP
+  502/503/504/520–530 на одном фиксированном `baseURL`, до `1 + retries` попыток,
+  а любую другую ошибку пробрасывает сразу. Другой домен никогда не пробуется,
+  не кэшируется и не пишется в маршрут.
+- **Удалена доменная обвязка 2.1.0.** Из схемы и умолчаний убраны
+  `features.domainFallback`, `providers.endpoints` и `providers.modelFallback`
+  (старые ключи в патче игнорируются и убираются при следующем сохранении),
+  удалены `POST /cvc/endpoint`, переключатель **Домен CheapVibeCode** и блок
+  **Последние запросы**, из `/cvc/state` и `PUT /cvc/config` убраны `endpoint`,
+  `lastBalance` и `lastModelRequest`. `POST /cvc/onboard` больше не возвращает
+  `usedBaseURL`.
+- **Из инструментов убраны поля эндпоинта.** У `cvc_catalog` больше нет
+  `endpointDomain`, `endpointAttempts` и `endpointFallback`; у `cvc_balance` —
+  `usedDomain`, `fallback` и `attempts`; их описания и схемы больше не обещают
+  фолбэк по доменам.
+- **Уровни установщика читаются строго из `catalog.installerUrls`.** На другие
+  домены они не зеркалятся; `providers.retries` применяется к заданным адресам
+  как есть.
+- **Список доменов онбординга фиксированный.** Блок **Подключить CheapVibeCode**
+  предлагает два основных домена CVC (`https://ru.cheapvibecode.ru/v1` и
+  `https://cheapvibecode.ru/v1`) как стартовый `baseURL`, без удалённых
+  `providers.endpoints`.
+- **Выбор лучшего домена CheapVibeCode оставлен официальному CheapCode Helper**
+  (`https://ru.cheapvibecode.ru/docs#helper`,
+  `https://github.com/itsmepicus/cheapcode-helper`), который ведёт домены на
+  уровне системы, не меняя настройки Harness.
+- **Тесты и документация.** Наборы fallback/model-fallback удалены; добавлены
+  `test/retry.test.mjs` и регрессионные проверки, что `globalThis.fetch` не
+  подменяется, запросы остаются на одном `baseURL`, `POST /cvc/endpoint`
+  отвечает `404`, а старые ключи конфига игнорируются. Обновлены README EN/RU,
+  ARCHITECTURE, COMPATIBILITY, DETAIL, UPGRADING, SECURITY и метаданные локалей;
+  `docs/screenshots/fallback.png` удалён (скриншоты настроек и обзора сняты до
+  3.0.0 и ещё показывают удалённые элементы управления доменами).
+
 ## [2.2.1] - 2026-12-27
 
 ### English

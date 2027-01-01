@@ -1,7 +1,7 @@
 {
   "name": "cvc-catalog-sync-plugin",
-  "version": "2.2.1",
-  "description": "DSH plugin for CheapVibeCode with four switchable features: keeps the model catalog and reasoning levels in the profile patch in sync with /v1/models, shows model coefficients next to the model picker, puts the account balance in the sidebar and can fall back to a spare CVC domain",
+  "version": "3.0.0",
+  "description": "DSH plugin for CheapVibeCode with three switchable features: keeps the model catalog and reasoning levels in the profile patch in sync with /v1/models, shows model coefficients next to the model picker and puts the account balance in the sidebar",
   "type": "module",
   "keywords": [
     "dsh",
@@ -10,8 +10,7 @@
     "model-catalog",
     "reasoning-levels",
     "balance",
-    "model-coefficients",
-    "domain-fallback"
+    "model-coefficients"
   ],
   "author": "mikel38487",
   "license": "MIT",

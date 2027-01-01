@@ -17,10 +17,8 @@ import {
   createStateStore,
   findEditableEntry,
   installStateRoutes,
-  readEndpointState,
   readLayers,
   rowMatches,
-  switchEndpoint,
   writeConfig,
 } from '../lib/state.js'
 
@@ -161,15 +159,17 @@ test('buildState складывает конфиг, форму и прогон',
   assert.equal(state.patchPath, 'p')
   assert.deepEqual(state.lastRun, { ok: true, nextModels: 3 })
   assert.equal(state.status.at, 'now')
-  assert.equal(state.endpoint, null, 'без данных переключателя — null, а не выдуманный домен')
-  assert.equal(state.lastBalance, null)
-  assert.equal(state.lastModelRequest, null)
+  for (const removed of ['endpoint', 'lastBalance', 'lastModelRequest']) {
+    assert.equal(removed in state, false, `поля ${removed} в состоянии нет`)
+  }
+  assert.equal(state.onboarding, null)
 })
 
-test('buildState отдаёт блоки домена и последних запросов', () => {
+test('buildState пропускает удалённые блоки домена и передаёт onboarding', () => {
   const endpoint = { provider: 'cheapvibecode', currentBaseURL: 'https://cheapvibecode.ru/v1', endpoints: ['https://cheapvibecode.ru/v1'], retries: 5 }
   const lastBalance = { fetchedAt: '2026-12-16T10:00:00.000Z', providers: [{ provider: 'cheapvibecode', usedDomain: 'cheapvibecode.ru' }] }
   const lastModelRequest = { at: '2026-12-16T10:05:00.000Z', usedDomain: 'cheapvibecode.ru', fallback: true, ok: true, attempts: [] }
+  const onboarding = { routeConfigured: true, provider: 'cheapvibecode', baseURL: 'https://ru.cheapvibecode.ru/v1' }
   const state = buildState({
     version: '2.0.0',
     rowId: ROW,
@@ -179,25 +179,12 @@ test('buildState отдаёт блоки домена и последних за
     endpoint,
     lastBalance,
     lastModelRequest,
+    onboarding,
   })
-  assert.deepEqual(state.endpoint, endpoint)
-  assert.deepEqual(state.lastBalance, lastBalance)
-  assert.deepEqual(state.lastModelRequest, lastModelRequest)
-
-  // Мусор вместо блоков не должен протекать в ответ.
-  const broken = buildState({
-    version: '2.0.0',
-    rowId: ROW,
-    config: normalizeConfig({}),
-    store: createStateStore(),
-    layers: { inherited: {}, override: {}, active: true, documentPath: 'p' },
-    endpoint: 'https://a/v1',
-    lastBalance: [1],
-    lastModelRequest: undefined,
-  })
-  assert.equal(broken.endpoint, null)
-  assert.equal(broken.lastBalance, null)
-  assert.equal(broken.lastModelRequest, null)
+  for (const removed of ['endpoint', 'lastBalance', 'lastModelRequest']) {
+    assert.equal(removed in state, false, `лишний вход не протекает в состояние: ${removed}`)
+  }
+  assert.deepEqual(state.onboarding, onboarding)
 })
 
 test('buildState отмечает legacy-патч', () => {
@@ -211,7 +198,7 @@ test('buildState отмечает legacy-патч', () => {
   assert.equal(state.configShape, 'legacy')
 })
 
-test('маршруты /state, /config и /endpoint регистрируются и снимаются', async () => {
+test('маршруты /state и /config регистрируются и снимаются (без /endpoint)', async () => {
   const router = createRouter()
   const row = { options: { id: ROW, config: {} } }
   const editor = makeEditor({ entries: [row], layers: [{ entry: row, inherited: {}, override: {} }] })
@@ -222,7 +209,7 @@ test('маршруты /state, /config и /endpoint регистрируются
     readConfig: () => normalizeConfig({}),
     store: createStateStore(),
   })
-  assert.deepEqual(router.paths(), ['config', 'endpoint', 'state'])
+  assert.deepEqual(router.paths(), ['config', 'state'])
   assert.equal((await callRoute(router, { path: '/state' })).status, 200)
   dispose()
   assert.deepEqual(router.paths(), [])
@@ -248,25 +235,20 @@ test('PUT /config возвращает фактический конфиг по�
   assert.equal(answer.json.config.catalog.intervalHours, 3)
 })
 
-test('PUT /config возвращает свежий блок endpoint и configShape', async () => {
-  const harness = endpointHarness()
-  const config = normalizeConfig({
-    providers: { endpoints: ['https://a.example/v1', 'https://b.example/v1', 'https://c.example/v1'], retries: 2 },
-  })
+test('PUT /config возвращает свежий configShape и не отдаёт удалённые блоки', async () => {
+  const harness = routeHarness()
   const answer = await callRoute(harness.router, {
     method: 'PUT',
     path: '/config',
     headers: { 'content-type': 'application/json' },
-    body: { config: { providers: { endpoints: config.providers.endpoints, retries: 2 } } },
+    body: { config: { providers: { retries: 2 } } },
   })
   assert.equal(answer.status, 200)
-  assert.deepEqual(answer.json.endpoint.endpoints, config.providers.endpoints, 'новый список доменов виден сразу')
-  assert.equal(answer.json.endpoint.retries, 2)
-  assert.equal(answer.json.endpoint.currentBaseURL, RU, 'текущий адрес маршрута перечитан из патча')
-  assert.equal(answer.json.endpoint.provider, 'cheapvibecode')
+  assert.equal(answer.json.config.providers.retries, 2)
   assert.equal(answer.json.configShape, 'v2')
-  assert.equal('lastBalance' in answer.json, true)
-  assert.equal('lastModelRequest' in answer.json, true)
+  for (const removed of ['endpoint', 'lastBalance', 'lastModelRequest']) {
+    assert.equal(removed in answer.json, false, `поля ${removed} в ответе PUT нет`)
+  }
   harness.dispose()
 })
 
@@ -341,7 +323,7 @@ test('PUT /config принимает конфиг и без обёртки {conf
 /** Ссылка на схему, чтобы z не был неиспользующим в этом файле. */
 void z
 
-// ---------------------------------------------------- переключение домена CVC
+// -------------------------------------------- удалённый маршрут переключения домена
 
 const PLAIN = 'https://cheapvibecode.ru/v1'
 const RU = 'https://ru.cheapvibecode.ru/v1'
@@ -361,213 +343,70 @@ function cvcProfile(baseURL = RU) {
   }
 }
 
-/**
- * Стенд маршрута переключения домена.
- * @param {{ profiles?: Record<string, any>, entries?: Array<object>, config?: object, onEndpointChange?: (baseURL: string) => void }} [options]
- */
-function endpointHarness(options = {}) {
+/** Стенд со строкой llm-pi-ai и плагина: для проверки PUT /config и /endpoint. */
+function routeHarness(options = {}) {
   const router = createRouter()
   const llm = options.llm ?? llmRow(options.profiles ?? { cheapvibecode: cvcProfile(), other: { baseURL: 'https://other.example/v1', models: [] } })
-  const pluginRow = { options: { id: ROW, config: {} } }
+  const pluginRow = { options: { id: ROW, config: options.config ?? {} } }
   const entries = options.entries ?? [pluginRow, llm]
   const editor = makeEditor({ entries, layers: entries.map((entry) => ({ entry, inherited: {}, override: {} })) })
-  const changed = []
   const dispose = installStateRoutes(router, {
     ctx: makeCtx({ configEditor: editor }),
     rowId: ROW,
     version: '2.0.0',
-    // Конфиг читается из строки, как в настоящем плагине: сохранение обязано
-    // быть видно следующему запросу без перезапуска.
     readConfig: () => normalizeConfig(options.config ?? pluginRow.options.config),
     store: createStateStore(),
-    onEndpointChange: (baseURL) => {
-      changed.push(baseURL)
-    },
   })
-  const post = (body, headers = { 'content-type': 'application/json' }) => callRoute(router, { method: 'POST', path: '/endpoint', headers, body })
-  return { router, editor, llm, pluginRow, changed, dispose, post }
+  return { router, editor, llm, pluginRow, dispose }
 }
 
-test('readEndpointState отдаёт провайдера, фактический адрес маршрута и список доменов', () => {
-  const harness = endpointHarness()
-  const state = readEndpointState(makeCtx({ configEditor: harness.editor }), normalizeConfig({}))
-  assert.deepEqual(state, {
-    provider: 'cheapvibecode',
-    currentBaseURL: RU,
-    endpoints: [...DEFAULTS.providers.endpoints],
-    retries: DEFAULTS.providers.retries,
-  })
-  harness.dispose()
-})
-
-test('readEndpointState без строки провайдеров не бросает', () => {
-  const editor = makeEditor({ entries: [] })
-  const state = readEndpointState(makeCtx({ configEditor: editor }), normalizeConfig({}))
-  assert.equal(state.currentBaseURL, '')
-  assert.deepEqual(state.endpoints, [...DEFAULTS.providers.endpoints])
-  assert.equal(readEndpointState({}, normalizeConfig({})).currentBaseURL, '')
-})
-
-test('readEndpointState находит переименованный CVC-маршрут по baseURL', () => {
-  const harness = endpointHarness({ profiles: { mycvc: cvcProfile(), other: { baseURL: 'https://other.example/v1', models: [] } } })
-  const state = readEndpointState(makeCtx({ configEditor: harness.editor }), normalizeConfig({}))
-  assert.equal(state.provider, 'mycvc')
-  assert.equal(state.currentBaseURL, RU)
-  // Устаревшая подсказка не мешает: маршрут всё равно найден по baseURL.
-  const stale = readEndpointState(
-    makeCtx({ configEditor: harness.editor }),
-    normalizeConfig({ catalog: { provider: 'cheapvibecode' } }),
-  )
-  assert.equal(stale.provider, 'mycvc')
-  assert.equal(stale.currentBaseURL, RU)
-  harness.dispose()
-})
-
-test('GET /state отдаёт блок endpoint', async () => {
-  const harness = endpointHarness()
-  const answer = await callRoute(harness.router, { path: '/state' })
-  assert.equal(answer.status, 200)
-  assert.equal(answer.json.endpoint.currentBaseURL, RU)
-  assert.deepEqual(answer.json.endpoint.endpoints, [...DEFAULTS.providers.endpoints])
-  assert.equal(answer.json.endpoint.retries, DEFAULTS.providers.retries)
-  assert.equal(answer.json.lastBalance, null)
-  assert.equal(answer.json.lastModelRequest, null)
-  harness.dispose()
-})
-
-test('POST /endpoint пишет только baseURL маршрута каталога, остальные поля целы', async () => {
-  const harness = endpointHarness()
-  const answer = await harness.post({ baseURL: PLAIN })
-  assert.equal(answer.status, 200, JSON.stringify(answer.json))
-  assert.equal(answer.json.ok, true)
-  assert.equal(answer.json.endpoint.currentBaseURL, PLAIN, 'ответ несёт свежий адрес')
-  assert.deepEqual(harness.changed, [PLAIN], 'кэш каталога сброшен')
-
-  const profile = harness.llm.options.config.providers.cheapvibecode
-  assert.equal(profile.baseURL, PLAIN)
-  assert.equal(profile.displayName, 'CheapVibeCode', 'остальные поля маршрута сохранены')
-  assert.equal(profile.apiKeyEnv, 'CVC_DEEPSEEK_API_KEY')
-  assert.deepEqual(profile.models, [{ id: 'm-a', name: 'Model A' }])
-  assert.deepEqual(harness.llm.options.config.providers.other, { baseURL: 'https://other.example/v1', models: [] }, 'чужой маршрут не тронут')
-  assert.equal(harness.editor.edits.length, 1, 'ровно одна запись')
-  harness.dispose()
-})
-
-test('POST /endpoint переключает домен переименованного маршрута по baseURL', async () => {
-  const harness = endpointHarness({
-    profiles: { mycvc: cvcProfile(), other: { baseURL: 'https://other.example/v1', models: [] } },
-    config: { catalog: { provider: 'cheapvibecode' } },
-  })
-  const answer = await harness.post({ baseURL: PLAIN })
-  assert.equal(answer.status, 200, JSON.stringify(answer.json))
-  assert.equal(answer.json.endpoint.provider, 'mycvc')
-  assert.equal(answer.json.endpoint.currentBaseURL, PLAIN)
-  const profiles = harness.llm.options.config.providers
-  assert.equal(profiles.mycvc.baseURL, PLAIN)
-  assert.equal(profiles.mycvc.displayName, 'CheapVibeCode')
-  assert.equal(profiles.cheapvibecode, undefined, 'устаревшее имя не создаётся заново')
-  assert.equal(profiles.other.baseURL, 'https://other.example/v1')
-  harness.dispose()
-})
-
-test('POST /endpoint принимает адрес с хвостовым слэшем и в другом регистре', async () => {
-  const harness = endpointHarness()
-  const answer = await harness.post({ baseURL: `${PLAIN}/` })
-  assert.equal(answer.status, 200)
-  assert.equal(harness.llm.options.config.providers.cheapvibecode.baseURL, PLAIN, 'записан адрес из списка, а не из запроса')
-  harness.dispose()
-})
-
-test('POST /endpoint отклоняет адрес вне providers.endpoints — 400', async () => {
-  const harness = endpointHarness()
-  for (const body of [{ baseURL: 'https://evil.example/v1' }, { baseURL: '' }, { baseURL: 42 }, {}]) {
-    const answer = await harness.post(body)
-    assert.equal(answer.status, 400, JSON.stringify(body))
-    assert.match(answer.json.error, /providers\.endpoints/)
-  }
-  const notObject = await harness.post([PLAIN])
-  assert.equal(notObject.status, 400, 'тело-массив не читается как запрос')
-  assert.match(notObject.json.error, /providers\.endpoints/)
-  assert.deepEqual(harness.editor.edits, [], 'ничего не записано')
-  assert.deepEqual(harness.changed, [])
-  harness.dispose()
-})
-
-test('POST /endpoint без строки провайдеров и без маршрута — 409', async () => {
-  const noRow = endpointHarness({ entries: [{ options: { id: ROW, config: {} } }] })
-  const missing = await noRow.post({ baseURL: PLAIN })
-  assert.equal(missing.status, 409)
-  assert.match(missing.json.error, /not available or is ambiguous/)
-  noRow.dispose()
-
-  const noRoute = endpointHarness({ profiles: { other: { baseURL: 'https://other.example/v1', models: [] } } })
-  const answer = await noRoute.post({ baseURL: PLAIN })
-  assert.equal(answer.status, 409)
-  assert.match(answer.json.error, /not available or is ambiguous/)
-  assert.deepEqual(noRoute.editor.edits, [])
-  noRoute.dispose()
-})
-
-test('POST /endpoint без configEditor — 409, а не 500', async () => {
-  const router = createRouter()
-  installStateRoutes(router, {
-    ctx: makeCtx({}),
-    rowId: ROW,
-    version: '2.0.0',
-    readConfig: () => normalizeConfig({}),
-    store: createStateStore(),
-  })
-  const answer = await callRoute(router, {
-    method: 'POST',
-    path: '/endpoint',
-    headers: { 'content-type': 'application/json' },
-    body: { baseURL: PLAIN },
-  })
-  assert.equal(answer.status, 409)
-  assert.match(answer.json.error, /configEditor is unavailable/)
-})
-
-test('POST /endpoint: GET — 405 с Allow, не-JSON — 415, битый JSON — 400', async () => {
-  const harness = endpointHarness()
-  const notAllowed = await callRoute(harness.router, { path: '/endpoint' })
-  assert.equal(notAllowed.status, 405)
-  assert.equal(notAllowed.headers.allow, 'POST')
-
-  const notJson = await callRoute(harness.router, { method: 'POST', path: '/endpoint', body: { baseURL: PLAIN } })
-  assert.equal(notJson.status, 415)
-
-  const broken = await callRoute(harness.router, {
-    method: 'POST',
-    path: '/endpoint',
-    headers: { 'content-type': 'application/json' },
-    body: '{oops',
-  })
-  assert.equal(broken.status, 400)
-  assert.deepEqual(harness.editor.edits, [])
-  harness.dispose()
-})
-
-test('POST /endpoint не пишет после снятия маршрутов', async () => {
-  const harness = endpointHarness()
-  harness.dispose()
+test('POST /endpoint удалён: 404, поля маршрута не тронуты', async () => {
+  const harness = routeHarness()
   const answer = await callRoute(harness.router, {
     method: 'POST',
     path: '/endpoint',
     headers: { 'content-type': 'application/json' },
     body: { baseURL: PLAIN },
   })
-  assert.equal(answer.status, 404, 'маршрут снят')
-  assert.deepEqual(harness.editor.edits, [])
+  assert.equal(answer.status, 404)
+  assert.deepEqual(harness.editor.edits, [], 'ничего не записано')
+  assert.equal(harness.llm.options.config.providers.cheapvibecode.baseURL, RU)
+  harness.dispose()
 })
 
-test('switchEndpoint напрямую: адрес из списка и 400 на чужой', async () => {
-  const harness = endpointHarness()
-  const ctx = makeCtx({ configEditor: harness.editor })
-  assert.equal(await switchEndpoint(ctx, normalizeConfig({}), RU), RU, 'текущий адрес перезаписывается без ошибки')
-  await assert.rejects(
-    switchEndpoint(ctx, normalizeConfig({}), 'https://evil.example/v1'),
-    (error) => error.status === 400,
-  )
-  await assert.rejects(switchEndpoint(ctx, normalizeConfig({}), undefined), (error) => error.status === 400)
+test('GET /state не содержит блоков фолбэка', async () => {
+  const harness = routeHarness()
+  const answer = await callRoute(harness.router, { path: '/state' })
+  assert.equal(answer.status, 200)
+  for (const removed of ['endpoint', 'lastBalance', 'lastModelRequest']) {
+    assert.equal(removed in answer.json, false, `поля ${removed} в /state нет`)
+  }
+  assert.deepEqual(Object.keys(answer.json.features).sort(), ['balance', 'catalogSync', 'coefficients'])
+  harness.dispose()
+})
+
+test('PUT /config вычищает устаревшие ключи фолбэка и сохраняет retries', async () => {
+  const harness = routeHarness()
+  const answer = await callRoute(harness.router, {
+    method: 'PUT',
+    path: '/config',
+    headers: { 'content-type': 'application/json' },
+    body: {
+      config: {
+        features: { domainFallback: true },
+        providers: { endpoints: ['https://cheapvibecode.ru/v1'], modelFallback: true, retries: 2 },
+      },
+    },
+  })
+  assert.equal(answer.status, 200, JSON.stringify(answer.json))
+  assert.equal('domainFallback' in answer.json.config.features, false)
+  assert.equal('endpoints' in answer.json.config.providers, false)
+  assert.equal('modelFallback' in answer.json.config.providers, false)
+  assert.equal(answer.json.config.providers.retries, 2)
+  for (const removed of ['endpoint', 'lastBalance', 'lastModelRequest']) {
+    assert.equal(removed in answer.json, false)
+  }
+  assert.equal(answer.json.configShape, 'v2')
+  assert.equal(harness.editor.edits.length, 1)
   harness.dispose()
 })

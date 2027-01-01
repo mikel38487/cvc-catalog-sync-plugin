@@ -316,22 +316,57 @@ test('onboard без строки llm-pi-ai вставляет её целико
   assert.deepEqual(credentials.calls.set, [[KEY_REF, 'sk-test']])
 })
 
-test('onboard: фолбэк домена при проверке ключа не переписывает baseURL маршрута', async () => {
+test('onboard: не переходит на запасной домен, а повторяет тот же baseURL', async () => {
   const bundle = makeEditor({ entries: [] })
   const credentials = makeCredentials()
   const ctx = makeCtx({ configEditor: bundle.editor, credentials, agentDefaultModel: makeDefaultModel() })
   const api = makeApi()
   const plain = api.fetchModels.bind(api)
+  let failuresLeft = 2
+  const attempted = []
   api.fetchModels = async (request) => {
+    attempted.push(request.baseURL)
+    if (request.baseURL.startsWith('https://ru.') && failuresLeft > 0) {
+      failuresLeft -= 1
+      throw new CvcApiError('network', 'connect failed')
+    }
+    return plain(request)
+  }
+  const result = await onboard(
+    ctx,
+    normalizeConfig({ providers: { retries: 3 } }),
+    { apiKey: 'sk-test', provider: 'my-cvc', baseURL: RU },
+    { api },
+  )
+  assert.equal(result.ok, true, result.error)
+  assert.equal(result.baseURL, RU, 'сохранён выбранный адрес')
+  assert.equal('usedBaseURL' in result, false, 'поля фолбэка из ответа удалены')
+  assert.deepEqual(attempted, [RU, RU, RU],
+    'все попытки — на выбранный baseURL, без смены домена')
+  const profile = bundle.state.inserts[0].config.providers['my-cvc']
+  assert.equal(profile.baseURL, RU)
+})
+
+test('onboard: постоянный сетевой сбой не уводит на другой домен и ничего не пишет', async () => {
+  const bundle = makeEditor({ entries: [] })
+  const credentials = makeCredentials()
+  const ctx = makeCtx({ configEditor: bundle.editor, credentials, agentDefaultModel: makeDefaultModel() })
+  const api = makeApi()
+  const plain = api.fetchModels.bind(api)
+  const attempted = []
+  api.fetchModels = async (request) => {
+    attempted.push(request.baseURL)
     if (request.baseURL.startsWith('https://ru.')) throw new CvcApiError('network', 'connect failed')
     return plain(request)
   }
-  const result = await onboard(ctx, normalizeConfig({}), { apiKey: 'sk-test', provider: 'my-cvc', baseURL: RU }, { api })
-  assert.equal(result.ok, true, result.error)
-  assert.equal(result.baseURL, RU, 'сохранён выбранный адрес')
-  assert.equal(result.usedBaseURL, 'https://cheapvibecode.ru/v1', 'каталог прочитан с запасного')
-  const profile = bundle.state.inserts[0].config.providers['my-cvc']
-  assert.equal(profile.baseURL, RU)
+  await assert.rejects(
+    onboard(ctx, normalizeConfig({ providers: { retries: 1 } }), { apiKey: 'sk-test', provider: 'my-cvc', baseURL: RU }, { api }),
+    (error) => error.status === 502 && /API key check failed/.test(error.message),
+  )
+  assert.deepEqual(attempted, [RU, RU],
+    'ровно 1 + retries попыток на том же домене; запасной домен не вызывался')
+  assert.deepEqual(credentials.calls.set, [], 'ключ не сохранён при неудачной проверке')
+  assert.deepEqual(bundle.state.inserts, [], 'маршрут не создан')
 })
 
 test('onboard сохраняет существующие модели маршрута и keepModels', async () => {

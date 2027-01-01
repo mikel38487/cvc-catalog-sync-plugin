@@ -106,7 +106,6 @@ export function makeHmr(exit) {
  *   editor?: ReturnType<typeof makeEditor>,
  *   catalog?: any[],
  *   catalogState?: { stale?: boolean, error?: string, empty?: boolean, throws?: Error },
- *   endpoint?: Record<string, unknown> | null,
  *   levels?: { levels?: Record<string, string[]>, source?: string, error?: Error },
  *   hmr?: object | null,
  *   now?: () => number,
@@ -136,8 +135,6 @@ export function makeHarness(options = {}) {
     empty: false,
     throws: null,
     catalog: options.catalog ?? CATALOG,
-    // Отчёт об обходе доменов, который кладёт в `data` реальный кэш каркаса.
-    endpoint: options.endpoint ?? null,
     ...options.catalogState,
   }
 
@@ -147,7 +144,6 @@ export function makeHarness(options = {}) {
       calls.cacheForce.push(request?.force === true)
       if (cacheState.throws !== null) throw cacheState.throws
       const data = { models: cacheState.empty ? [] : cacheState.catalog }
-      if (cacheState.endpoint !== null) data.endpoint = cacheState.endpoint
       return {
         data,
         stale: cacheState.stale,
