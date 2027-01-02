@@ -13,6 +13,26 @@ under one prefix.
 
 ## [Unreleased]
 
+## [3.0.1] - 2027-01-02
+
+### English
+
+- **Refreshed README screenshots.** Retaken on DSH 0.4.0-rc.2 with plugin 3.0.0:
+  the settings page shows three function switches and no domain block, the model
+  picker shows the coefficient badges for the current CheapVibeCode models, and
+  the balance panel shows the card without the removed domain and attempt lines.
+  The EN and RU overview cards were recomposed; the outdated 2.1.0 frames and the
+  note about screenshots predating 3.0.0 are gone. No code changes.
+
+### Русский
+
+- **Обновлены скриншоты в README.** Пересняты на DSH 0.4.0-rc.2 с плагином 3.0.0:
+  на странице настроек три переключателя функций и нет блока доменов, в выборе
+  модели видны бейджи коэффициентов текущих моделей CheapVibeCode, на панели
+  баланса карточка без удалённых строк о домене и попытках. Обложки EN и RU
+  пересобраны; устаревшие кадры 2.1.0 и примечание о скриншотах до 3.0.0
+  убраны. Изменений кода нет.
+
 ## [3.0.0] - 2027-01-01
 
 ### English

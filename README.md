@@ -33,13 +33,11 @@ plugin row in the profile patch is enough.
 
 ![CVC plugin at a glance: settings, model picker with coefficient badges, and balance panel](docs/screenshots/overview.en.png)
 
-Real DSH 0.3.0-rc.2 interface, 16 December 2026. **1** — **Settings → CVC** (the same
-form is on the bundle page): the function switches and parameter groups. **2** —
-model picker: the price multiplier is shown beside every CheapVibeCode model. **3** —
-balance panel: remaining units and the spend since the previous reading. The
-settings and overview screens predate 3.0.0, so they still show the removed
-domain controls; the current settings page has three function switches and no
-domain block.
+Real DSH 0.4.0-rc.2 interface, 2 January 2027, plugin 3.0.0. **1** — **Settings → CVC**
+(the same form is on the bundle page): three function switches and the parameter
+groups, no domain block. **2** — model picker: the price multiplier is shown
+beside every CheapVibeCode model. **3** — balance panel: remaining units and the
+spend since the previous reading.
 
 Full-size screens: [settings](docs/screenshots/settings.png),
 [model picker](docs/screenshots/model-picker.png),
